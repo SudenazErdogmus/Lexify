@@ -1,12 +1,16 @@
+import hashlib
+from datetime import timedelta
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.conf import settings
+from django.utils import timezone
 
 
 class User(AbstractUser):
     email = models.EmailField(unique=True)
     native_language = models.CharField(max_length=50, blank=True)
     target_language = models.CharField(max_length=50, blank=True)
+    current_level = models.CharField(max_length=10, blank=True, default='')
     notion_api_key = models.CharField(max_length=255, blank=True)
     notion_database_id = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -62,7 +66,11 @@ class ContextualWord(models.Model):
     )
     word = models.CharField(max_length=255)
     lemma = models.CharField(max_length=255, blank=True)
-    context_sentence = models.TextField(blank=True)
+    context_sentence = models.TextField(blank=True, null=True)
+    context_translation = models.TextField(blank=True, null=True)
+    source_video_id = models.CharField(max_length=32, blank=True, default='')
+    clip_start = models.FloatField(null=True, blank=True)
+    clip_end = models.FloatField(null=True, blank=True)
     definition = models.TextField(blank=True)
     translation = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='new')
@@ -71,8 +79,107 @@ class ContextualWord(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     cefr_level = models.CharField(max_length=10, default='B2', blank=True)
 
+    # SM-2 Aralıklı Tekrar (Spaced Repetition) Alanları
+    repetitions = models.PositiveIntegerField(default=0)
+    easiness_factor = models.FloatField(default=2.5)
+    interval_days = models.PositiveIntegerField(default=1)
+    lapse_count = models.PositiveIntegerField(default=0)
+    next_review_at = models.DateTimeField(default=timezone.now, db_index=True)
+    last_reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    def priority_score(self) -> float:
+        """
+        Özelleştirilmiş sınav öncelik skoru:
+        P(w) = 2.0 * Gecikme(w) + 1.5 * ((e + 1) / (n + 1)) + 1.0 * (2.5 - EF)
+        """
+        now = timezone.now()
+        if self.next_review_at and now > self.next_review_at:
+            overdue_days = (now - self.next_review_at).total_seconds() / 86400.0
+            delay_ratio = overdue_days / max(1, self.interval_days)
+        else:
+            delay_ratio = 0.0
+
+        error_pressure = (self.lapse_count + 1) / (self.repetitions + 1)
+        difficulty_pressure = max(0.0, 2.5 - self.easiness_factor)
+        return round(2.0 * delay_ratio + 1.5 * error_pressure + 1.0 * difficulty_pressure, 4)
+
+    def apply_sm2(self, quality: int):
+        """
+        Nesnel performans skoru q (0-5) ile SM-2 güncellemesi yapar.
+        """
+        q = max(0, min(5, int(quality)))
+        if q >= 3:
+            if self.repetitions == 0:
+                self.interval_days = 1
+            elif self.repetitions == 1:
+                self.interval_days = 6
+            else:
+                self.interval_days = max(1, round(self.interval_days * self.easiness_factor))
+            self.repetitions += 1
+        else:
+            self.repetitions = 0
+            self.interval_days = 1
+            self.lapse_count += 1
+
+        new_ef = self.easiness_factor + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
+        self.easiness_factor = round(max(1.3, new_ef), 3)
+
+        now = timezone.now()
+        self.last_reviewed_at = now
+        self.next_review_at = now + timedelta(days=self.interval_days)
+
+        if self.repetitions >= 3 and self.easiness_factor >= 2.2:
+            self.status = 'known'
+        elif self.repetitions >= 1:
+            self.status = 'learning'
+        else:
+            self.status = 'new'
+
+        self.save(
+            update_fields=[
+                'repetitions',
+                'easiness_factor',
+                'interval_days',
+                'lapse_count',
+                'last_reviewed_at',
+                'next_review_at',
+                'status',
+            ]
+        )
+
     def __str__(self):
         return self.word
+
+
+class PracticeCard(models.Model):
+    """
+    Arka planda Ollama ile üretilen, daha önce görülmemiş boşluk doldurma sınav kartları.
+    """
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='practice_cards'
+    )
+    contextual_word = models.ForeignKey(
+        ContextualWord,
+        on_delete=models.CASCADE,
+        related_name='practice_cards'
+    )
+    sentence_with_blank = models.TextField()
+    full_sentence = models.TextField()
+    expected_answer = models.CharField(max_length=100)
+    turkish_hint = models.TextField(blank=True, default='')
+    is_completed = models.BooleanField(default=False, db_index=True)
+    quality_score = models.PositiveSmallIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['is_completed', '-created_at']
+
+    def __str__(self):
+        state = "Tamamlandı" if self.is_completed else "Hazır"
+        return f"{self.contextual_word.word} [{state}]"
 
 
 class NotionSyncLog(models.Model):
@@ -117,6 +224,7 @@ class FlashcardSession(models.Model):
     def __str__(self):
         return f"{self.user.username} - {self.contextual_word.word} - {self.created_at}"
 
+
 class CEFRWord(models.Model):
     LEVEL_CHOICES = [
         ('A1', 'A1'),
@@ -135,3 +243,20 @@ class CEFRWord(models.Model):
 
     def __str__(self):
         return f"{self.word} ({self.cefr_level})"
+
+
+class GlobalAnalyzedText(models.Model):
+    content_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    source_url = models.URLField(max_length=500, blank=True, null=True)
+    original_text = models.TextField()
+    analyzed_words = models.JSONField(default=list)
+    hit_count = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @staticmethod
+    def generate_hash(text: str) -> str:
+        normalized = " ".join(text.strip().split()).lower()
+        return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+    def __str__(self):
+        return f"{self.content_hash[:10]}... (Hits: {self.hit_count})"
