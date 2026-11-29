@@ -1,88 +1,109 @@
 import csv
 import os
-import nltk
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from api.models import CEFRWord
+from api.models import CEFRWord, GlobalAnalyzedText
 
-NUM_TO_CEFR = {
-    1: "A1",
-    2: "A2",
-    3: "B1",
-    4: "B2",
-    5: "C1",
-    6: "C2",
+LEVEL_ORDER = {
+    "A1": 1,
+    "A2": 2,
+    "B1": 3,
+    "B2": 4,
+    "C1": 5,
+    "C2": 6,
 }
 
 
 class Command(BaseCommand):
-    help = "words.csv ve word_pos.csv dosyalarını birleştirip CEFRWord tablosunu doldurur."
+    help = "Eski gürültülü CEFRWord tablosunu temizler ve oxford_5000.csv dosyasını yükler."
 
     def handle(self, *args, **kwargs):
-        nltk.download("wordnet", quiet=True)
-        nltk.download("omw-1.4", quiet=True)
+        csv_path = os.path.join(settings.BASE_DIR, "oxford_5000.csv")
 
-        words_path = os.path.join(settings.BASE_DIR, "words.csv")
-        pos_path = os.path.join(settings.BASE_DIR, "word_pos.csv")
-
-        if not os.path.exists(words_path) or not os.path.exists(pos_path):
+        if not os.path.exists(csv_path):
             self.stdout.write(
                 self.style.ERROR(
-                    "words.csv veya word_pos.csv bulunamadı! İki dosyayı da manage.py yanına koyun."
+                    "oxford_5000.csv bulunamadı! Dosyayı manage.py yanına koyun."
                 )
             )
             return
 
-        # 1) words.csv -> word_id: word eşleştirmesi
-        self.stdout.write("1) words.csv okunuyor...")
-        id_to_word = {}
-        with open(words_path, mode="r", encoding="utf-8-sig") as f:
-            reader = csv.reader(f)
-            for row in reader:
-                if len(row) < 2:
-                    continue
-                wid = row[0].strip()
-                word = row[1].strip().lower()
-                # Sadece harflerden oluşan geçerli kelimeleri al
-                if wid.isdigit() and word.isalpha() and len(word) >= 2:
-                    id_to_word[wid] = word
+        # 1) Mevcut Türkçe çevirileri yedekle (DeepL kotasını korumak için)
+        self.stdout.write("1) Mevcut çeviriler yedekleniyor...")
+        saved_translations = {
+            w.lower(): tr
+            for w, tr in CEFRWord.objects.exclude(turkish_translation="")
+            .exclude(turkish_translation__isnull=True)
+            .values_list("word", "turkish_translation")
+        }
 
-        # 2) word_pos.csv -> word_id üzerinden seviyeleri eşleştir
-        self.stdout.write("2) word_pos.csv okunuyor ve seviyeler eşleştiriliyor...")
+        # 2) oxford_5000.csv dosyasını oku
+        self.stdout.write("2) oxford_5000.csv okunuyor...")
         word_levels = {}
-        with open(pos_path, mode="r", encoding="utf-8-sig") as f:
+
+        with open(csv_path, mode="r", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
+            if not reader.fieldnames:
+                self.stdout.write(self.style.ERROR("CSV başlık satırı okunamadı."))
+                return
+
+            # Sütun adlarını otomatik bul
+            headers = {h.strip().lower(): h for h in reader.fieldnames}
+            word_col = (
+                headers.get("word")
+                or headers.get("headword")
+                or headers.get("english")
+                or reader.fieldnames[0]
+            )
+            level_col = (
+                headers.get("cefr")
+                or headers.get("level")
+                or headers.get("cefr_level")
+                or reader.fieldnames[1]
+            )
+
             for row in reader:
-                wid = (row.get("word_id") or "").strip()
-                raw_level = (row.get("level") or "").strip()
-                if wid not in id_to_word or not raw_level:
+                raw_word = (row.get(word_col) or "").strip().lower()
+                raw_level = (row.get(level_col) or "").strip().upper()
+
+                # Sadece tek parça, harflerden oluşan geçerli kelimeleri ve A1-C2 seviyelerini al
+                if not raw_word.isalpha() or len(raw_word) < 2:
+                    continue
+                if raw_level not in LEVEL_ORDER:
                     continue
 
-                try:
-                    lvl_num = int(round(float(raw_level)))
-                except ValueError:
-                    continue
+                # Aynı kelimenin birden fazla seviyesi varsa en düşük (temel) seviyesini tut
+                if (
+                    raw_word not in word_levels
+                    or LEVEL_ORDER[raw_level] < LEVEL_ORDER[word_levels[raw_word]]
+                ):
+                    word_levels[raw_word] = raw_level
 
-                lvl_num = max(1, min(6, lvl_num))
-                word = id_to_word[wid]
+        if not word_levels:
+            self.stdout.write(
+                self.style.ERROR("CSV içinden geçerli kelime okunamadı. Sütun adlarını kontrol edin.")
+            )
+            return
 
-                # Aynı kelimenin birden fazla türü varsa en yaygın (düşük) seviyesini tut
-                if word not in word_levels or lvl_num < word_levels[word]:
-                    word_levels[word] = lvl_num
+        # 3) Eski gürültülü tabloyu ve eski analiz önbelleğini temizle
+        self.stdout.write("3) Eski gürültülü veriler temizleniyor...")
+        CEFRWord.objects.all().delete()
+        GlobalAnalyzedText.objects.all().delete()
 
-        # 3) Mevcut kelimeleri atlayıp yenileri topluca (batch) veritabanına yaz
-        self.stdout.write("3) Veritabanına yazılıyor...")
-        existing = set(CEFRWord.objects.values_list("word", flat=True))
+        # 4) Temiz Oxford listesini topluca yükle
+        self.stdout.write("4) Temiz Oxford 5000 listesi veritabanına yazılıyor...")
         objects_to_create = [
-            CEFRWord(word=w, cefr_level=NUM_TO_CEFR[lvl])
+            CEFRWord(
+                word=w,
+                cefr_level=lvl,
+                turkish_translation=saved_translations.get(w, ""),
+            )
             for w, lvl in word_levels.items()
-            if w not in existing
         ]
-
-        CEFRWord.objects.bulk_create(objects_to_create, batch_size=2000, ignore_conflicts=True)
+        CEFRWord.objects.bulk_create(objects_to_create, batch_size=1000, ignore_conflicts=True)
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Tamamlandı! {len(objects_to_create)} yeni kelime eklendi. Toplam CEFRWord: {CEFRWord.objects.count()}"
+                f"Tamamlandı! Toplam temiz Oxford CEFRWord sayısı: {CEFRWord.objects.count()}"
             )
         )
