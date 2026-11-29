@@ -1,5 +1,19 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, SafeAreaView, KeyboardAvoidingView, Platform, ScrollView, Image, Dimensions, ImageBackground, Alert } from 'react-native';
+import {
+  StyleSheet,
+  Text,
+  View,
+  TextInput,
+  TouchableOpacity,
+  SafeAreaView,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Image,
+  Dimensions,
+  ImageBackground,
+  Alert,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, AntDesign } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -7,99 +21,253 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width } = Dimensions.get('window');
-const API_URL = "http://10.242.73.1:8000"; 
+const API_URL = 'http://192.168.1.107:8000';
 
 const logoSource = require('../../assets/lexify-logo.png');
-const bgSource = require('../../assets/login-bg.jpeg'); 
-const rabbitVideo = require('../../assets/welcome-bg.mp4'); 
+const bgSource = require('../../assets/login-bg.jpeg');
+const rabbitVideo = require('../../assets/welcome-bg.mp4');
 
 export default function LoginScreen({ navigation }: any) {
   const [isLogin, setIsLogin] = useState(true);
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [registerEmail, setRegisterEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isLoading, setIsLoading] = useState(false); 
+  const [isLoading, setIsLoading] = useState(false);
 
-  const player = useVideoPlayer(rabbitVideo, player => {
-    player.loop = true;
-    player.muted = true;
-    player.play();
+  const player = useVideoPlayer(rabbitVideo, (p) => {
+    p.loop = true;
+    p.muted = true;
+    p.play();
   });
 
-  const handleAuth = async () => {
-    if (email.trim() === '' || password.trim() === '') {
-      Alert.alert("Eksik Bilgi", "Lütfen kullanıcı adı ve şifrenizi giriniz.");
+  const completeLoginSession = async (loginIdentifier: string, loginPassword: string) => {
+    const response = await fetch(`${API_URL}/api/token/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: loginIdentifier.trim(),
+        password: loginPassword,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      Alert.alert(
+        'Giriş Başarısız',
+        'Kullanıcı adı, e-posta veya şifre hatalı. Lütfen tekrar deneyin.'
+      );
       return;
     }
 
-    setIsLoading(true); 
+    const user = data.user || {};
+    const savedUsername = user.username || loginIdentifier.trim();
+    const savedEmail = user.email || '';
+    const savedFirstName = user.first_name || '';
+    const savedLastName = user.last_name || '';
+    const savedLevel = (user.current_level || '').trim();
 
+    await AsyncStorage.setItem('userToken', data.access);
+    if (data.refresh) {
+      await AsyncStorage.setItem('refreshToken', data.refresh);
+    }
+    await AsyncStorage.setItem('username', savedUsername);
+    await AsyncStorage.setItem('userEmail', savedEmail);
+    await AsyncStorage.setItem('userFirstName', savedFirstName);
+    await AsyncStorage.setItem('userLastName', savedLastName);
+
+    if (savedLevel) {
+      await AsyncStorage.setItem('userLevel', savedLevel);
+      navigation.replace('MainApp');
+    } else {
+      await AsyncStorage.removeItem('userLevel');
+      navigation.replace('LevelSelection');
+    }
+  };
+
+  const handleAuth = async () => {
+    if (isLogin) {
+      if (identifier.trim() === '' || password.trim() === '') {
+        Alert.alert('Eksik Bilgi', 'Lütfen kullanıcı adı/e-posta ve şifrenizi giriniz.');
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        await completeLoginSession(identifier, password);
+      } catch {
+        Alert.alert('Bağlantı Hatası', "Sunucuya ulaşılamadı. Django'nun açık olduğundan emin olun.");
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    // KAYIT OL AKIŞI
+    const cleanUsername = identifier.trim();
+    const cleanEmail = registerEmail.trim().toLowerCase();
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+
+    if (!cleanFirst || !cleanLast || !cleanUsername || !cleanEmail || !password.trim()) {
+      Alert.alert('Eksik Bilgi', 'Lütfen tüm alanları doldurun.');
+      return;
+    }
+    if (!cleanEmail.includes('@')) {
+      Alert.alert('Geçersiz E-posta', 'Lütfen geçerli bir e-posta adresi girin.');
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert('Zayıf Şifre', 'Şifreniz en az 6 karakter olmalıdır.');
+      return;
+    }
+
+    setIsLoading(true);
     try {
-      const response = await fetch(`${API_URL}/api/token/`, {
+      const regRes = await fetch(`${API_URL}/api/register/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          username: email, 
-          password: password
-        })
+          username: cleanUsername,
+          email: cleanEmail,
+          first_name: cleanFirst,
+          last_name: cleanLast,
+          password,
+        }),
       });
 
-      const data = await response.json();
+      const regData = await regRes.json();
 
-      if (response.ok) {
-        await AsyncStorage.setItem('userToken', data.access);
-        await AsyncStorage.setItem('username', email); 
-        navigation.replace('LevelSelection');
-      } else {
-        Alert.alert("Giriş Başarısız", "Kullanıcı adı veya şifre hatalı. Lütfen tekrar deneyin.");
+      if (!regRes.ok) {
+        const firstErr =
+          regData.username?.[0] ||
+          regData.email?.[0] ||
+          regData.password?.[0] ||
+          regData.detail ||
+          'Kayıt sırasında bir hata oluştu.';
+        Alert.alert('Kayıt Başarısız', String(firstErr));
+        return;
       }
-    } catch (error) {
-      Alert.alert("Bağlantı Hatası", "Sunucuya ulaşılamadı. Django'nun açık olduğundan emin olun.");
+
+      await completeLoginSession(cleanUsername, password);
+    } catch {
+      Alert.alert('Bağlantı Hatası', "Sunucuya ulaşılamadı. Django'nun açık olduğundan emin olun.");
     } finally {
-      setIsLoading(false); 
+      setIsLoading(false);
     }
   };
 
   const handleGoogleLogin = () => {
-    Alert.alert("Bilgi", "Google hesabı ile giriş yapılıyor... (Demo)");
-    setTimeout(() => {
-      navigation.replace('LevelSelection');
-    }, 1000);
+    Alert.alert(
+      'Yakında',
+      'Google ile tek tıkla giriş yakında aktif olacak. Şimdilik kullanıcı adın veya e-posta adresinle giriş yapabilirsin.'
+    );
   };
 
   return (
     <ImageBackground source={bgSource} style={styles.backgroundImage}>
-      <LinearGradient 
-        colors={['rgba(26, 11, 46, 0.4)', 'rgba(26, 11, 46, 0.85)', 'rgba(26, 11, 46, 0.95)']} 
+      <LinearGradient
+        colors={['rgba(26, 11, 46, 0.4)', 'rgba(26, 11, 46, 0.85)', 'rgba(26, 11, 46, 0.95)']}
         style={styles.overlay}
       >
         <SafeAreaView style={styles.container}>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-              
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ flex: 1 }}
+          >
+            <ScrollView
+              contentContainerStyle={styles.scrollContent}
+              showsVerticalScrollIndicator={false}
+            >
               <View style={styles.headerContainer}>
                 <View style={styles.videoCircle}>
-                  <VideoView style={styles.video} player={player} nativeControls={false} contentFit="cover" />
+                  <VideoView
+                    style={styles.video}
+                    player={player}
+                    nativeControls={false}
+                    contentFit="cover"
+                  />
                 </View>
                 <Image source={logoSource} style={styles.logo} resizeMode="contain" />
               </View>
 
               <BlurView intensity={40} tint="dark" style={styles.glassCard}>
-                <Text style={styles.formTitle}>{isLogin ? 'Tekrar Hoş Geldiniz' : 'Hesap Oluştur'}</Text>
-                
+                <Text style={styles.formTitle}>
+                  {isLogin ? 'Tekrar Hoş Geldiniz' : 'Hesap Oluştur'}
+                </Text>
+
+                {!isLogin && (
+                  <View style={styles.nameRow}>
+                    <View style={[styles.inputContainer, { flex: 1 }]}>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Adınız"
+                        placeholderTextColor="#C4B5FD"
+                        value={firstName}
+                        onChangeText={setFirstName}
+                      />
+                    </View>
+                    <View style={[styles.inputContainer, { flex: 1 }]}>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Soyadınız"
+                        placeholderTextColor="#C4B5FD"
+                        value={lastName}
+                        onChangeText={setLastName}
+                      />
+                    </View>
+                  </View>
+                )}
+
                 <View style={styles.inputContainer}>
-                  <Ionicons name="person-outline" size={20} color="#FEF08A" style={styles.inputIcon} />
+                  <Ionicons
+                    name="person-outline"
+                    size={20}
+                    color="#FEF08A"
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
-                    placeholder="Kullanıcı adınızı girin"
+                    placeholder={
+                      isLogin ? 'Kullanıcı adı veya e-posta' : 'Kullanıcı adı (herkese açık)'
+                    }
                     placeholderTextColor="#C4B5FD"
-                    value={email}
-                    onChangeText={setEmail}
+                    value={identifier}
+                    onChangeText={setIdentifier}
                     autoCapitalize="none"
+                    keyboardType={isLogin ? 'email-address' : 'default'}
                   />
                 </View>
 
+                {!isLogin && (
+                  <View style={styles.inputContainer}>
+                    <Ionicons
+                      name="mail-outline"
+                      size={20}
+                      color="#FEF08A"
+                      style={styles.inputIcon}
+                    />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="E-posta adresiniz"
+                      placeholderTextColor="#C4B5FD"
+                      value={registerEmail}
+                      onChangeText={setRegisterEmail}
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                    />
+                  </View>
+                )}
+
                 <View style={styles.inputContainer}>
-                  <Ionicons name="lock-closed-outline" size={20} color="#FEF08A" style={styles.inputIcon} />
+                  <Ionicons
+                    name="lock-closed-outline"
+                    size={20}
+                    color="#FEF08A"
+                    style={styles.inputIcon}
+                  />
                   <TextInput
                     style={styles.input}
                     placeholder="Şifreniz"
@@ -110,13 +278,19 @@ export default function LoginScreen({ navigation }: any) {
                   />
                 </View>
 
-                <TouchableOpacity 
-                  style={[styles.primaryButton, isLoading && { opacity: 0.7 }]} 
+                <TouchableOpacity
+                  style={[styles.primaryButton, isLoading && { opacity: 0.7 }]}
                   onPress={handleAuth}
                   disabled={isLoading}
                 >
                   <Text style={styles.primaryButtonText}>
-                    {isLoading ? 'Giriş Yapılıyor...' : (isLogin ? 'Giriş Yap' : 'Kayıt Ol')}
+                    {isLoading
+                      ? isLogin
+                        ? 'Giriş Yapılıyor...'
+                        : 'Kayıt Oluşturuluyor...'
+                      : isLogin
+                      ? 'Giriş Yap'
+                      : 'Kayıt Ol'}
                   </Text>
                 </TouchableOpacity>
 
@@ -132,10 +306,15 @@ export default function LoginScreen({ navigation }: any) {
                 </TouchableOpacity>
               </BlurView>
 
-              <TouchableOpacity onPress={() => setIsLogin(!isLogin)} style={styles.switchTextContainer}>
+              <TouchableOpacity
+                onPress={() => setIsLogin(!isLogin)}
+                style={styles.switchTextContainer}
+              >
                 <Text style={styles.switchText}>
                   {isLogin ? 'Hesabınız yok mu? ' : 'Zaten hesabınız var mı? '}
-                  <Text style={styles.switchTextHighlight}>{isLogin ? 'Kayıt Olun' : 'Giriş Yapın'}</Text>
+                  <Text style={styles.switchTextHighlight}>
+                    {isLogin ? 'Kayıt Olun' : 'Giriş Yapın'}
+                  </Text>
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -150,22 +329,86 @@ const styles = StyleSheet.create({
   backgroundImage: { flex: 1, width: '100%', height: '100%' },
   overlay: { flex: 1 },
   container: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingTop: 40, paddingBottom: 20 },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 40,
+    paddingBottom: 20,
+  },
   headerContainer: { alignItems: 'center', marginBottom: 20 },
-  videoCircle: { width: 140, height: 140, borderRadius: 70, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(254, 240, 138, 0.4)', marginBottom: 10 },
+  videoCircle: {
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'rgba(254, 240, 138, 0.4)',
+    marginBottom: 10,
+  },
   video: { width: '100%', height: '100%' },
-  logo: { width: width * 0.9, height: undefined, aspectRatio: 2.5, marginTop: 5, marginBottom: 10, shadowColor: '#FFFFFF', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.9, shadowRadius: 20, transform: [{ scale: 1.4 }] },
-  glassCard: { backgroundColor: 'rgba(30, 15, 50, 0.4)', padding: 24, borderRadius: 30, borderWidth: 1, borderColor: 'rgba(254, 240, 138, 0.3)', overflow: 'hidden' },
-  formTitle: { fontSize: 20, fontWeight: 'bold', color: '#FDF4FF', marginBottom: 20, textAlign: 'center', letterSpacing: 1 },
-  inputContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(0, 0, 0, 0.3)', borderRadius: 16, marginBottom: 16, paddingHorizontal: 16, borderWidth: 1, borderColor: 'rgba(167, 139, 250, 0.3)' },
+  logo: {
+    width: width * 0.9,
+    height: undefined,
+    aspectRatio: 2.5,
+    marginTop: 5,
+    marginBottom: 10,
+    shadowColor: '#FFFFFF',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 20,
+    transform: [{ scale: 1.4 }],
+  },
+  glassCard: {
+    backgroundColor: 'rgba(30, 15, 50, 0.4)',
+    padding: 24,
+    borderRadius: 30,
+    borderWidth: 1,
+    borderColor: 'rgba(254, 240, 138, 0.3)',
+    overflow: 'hidden',
+  },
+  formTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#FDF4FF',
+    marginBottom: 20,
+    textAlign: 'center',
+    letterSpacing: 1,
+  },
+  nameRow: { flexDirection: 'row', gap: 10 },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    borderRadius: 16,
+    marginBottom: 16,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.3)',
+  },
   inputIcon: { marginRight: 12 },
   input: { flex: 1, color: '#FFF', paddingVertical: 16, fontSize: 16 },
-  primaryButton: { backgroundColor: '#FEF08A', padding: 16, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
+  primaryButton: {
+    backgroundColor: '#FEF08A',
+    padding: 16,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+  },
   primaryButtonText: { color: '#1E1B4B', fontSize: 18, fontWeight: 'bold' },
   dividerContainer: { flexDirection: 'row', alignItems: 'center', marginVertical: 20 },
   dividerLine: { flex: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.1)' },
   dividerText: { color: '#A78BFA', paddingHorizontal: 10, fontSize: 14 },
-  googleButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF', padding: 16, borderRadius: 16, gap: 10 },
+  googleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFF',
+    padding: 16,
+    borderRadius: 16,
+    gap: 10,
+  },
   googleButtonText: { color: '#333', fontSize: 16, fontWeight: '600' },
   switchTextContainer: { marginTop: 20, alignItems: 'center' },
   switchText: { color: '#C4B5FD', fontSize: 14 },

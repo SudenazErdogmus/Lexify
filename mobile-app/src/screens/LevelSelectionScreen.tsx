@@ -1,21 +1,48 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, SafeAreaView, ImageBackground, Platform } from 'react-native';
+import {
+  StyleSheet,
+  Text,
+  View,
+  TouchableOpacity,
+  SafeAreaView,
+  ImageBackground,
+  Platform,
+  ActivityIndicator,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+const API_URL = 'http://192.168.1.107:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
 export default function LevelSelectionScreen({ navigation }: any) {
   const [selectedLevel, setSelectedLevel] = useState<string>('B1');
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleSaveLevel = async () => {
+    setIsSaving(true);
     try {
       await AsyncStorage.setItem('userLevel', selectedLevel);
+
+      const token = await AsyncStorage.getItem('userToken');
+      if (token) {
+        await fetch(`${API_URL}/api/me/`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ current_level: selectedLevel }),
+        }).catch(() => {});
+      }
+
       navigation.replace('MainApp');
     } catch (error) {
       console.error('Seviye kaydedilemedi:', error);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -56,8 +83,17 @@ export default function LevelSelectionScreen({ navigation }: any) {
               })}
             </View>
 
-            <TouchableOpacity style={styles.primaryButton} onPress={handleSaveLevel} activeOpacity={0.85}>
-              <Text style={styles.primaryButtonText}>Seviyemi Kaydet ve Başla</Text>
+            <TouchableOpacity
+              style={[styles.primaryButton, isSaving && { opacity: 0.7 }]}
+              onPress={handleSaveLevel}
+              disabled={isSaving}
+              activeOpacity={0.85}
+            >
+              {isSaving ? (
+                <ActivityIndicator size="small" color="#1E1B4B" />
+              ) : (
+                <Text style={styles.primaryButtonText}>Seviyemi Kaydet ve Başla</Text>
+              )}
             </TouchableOpacity>
           </View>
         </SafeAreaView>

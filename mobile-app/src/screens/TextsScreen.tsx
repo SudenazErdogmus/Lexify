@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -18,9 +18,25 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
+import YoutubePlayer from 'react-native-youtube-iframe';
+import WordLookupModal from '../components/WordLookupModal';
+import {
+  playNaturalAudio,
+  stopNaturalAudio,
+  prefetchNaturalAudio,
+} from '../utils/audioPlayer';
 
-const API_URL = 'http://10.242.73.1:8000';
+const YoutubePlayerView = YoutubePlayer as any;
+const API_URL = 'http://192.168.1.107:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
+const DOT_TOKEN = '\uE000';
+const SYNC_LEAD_SEC = 0.4;
+
+interface TranscriptSegment {
+  text: string;
+  start: number;
+  end: number;
+}
 
 interface SavedText {
   id: string;
@@ -28,15 +44,201 @@ interface SavedText {
   content: string;
   type: 'text' | 'link';
   date: string;
+  videoId?: string | null;
+  segments?: TranscriptSegment[];
 }
 
-interface WordLookupResult {
-  word: string;
-  cefr_level: string;
-  translation: string;
-  definition: string;
-  context_sentence: string;
-  alreadySaved?: boolean;
+interface WordTiming {
+  start: number;
+  end: number;
+}
+
+interface SentenceTiming {
+  start: number | null;
+  end: number | null;
+  wordTimings: Record<number, WordTiming>;
+}
+
+function splitIntoSentences(text: string): string[] {
+  const normalized = (text || '').replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  const protectedText = normalized
+    .replace(/\b(a\.m|p\.m|e\.g|i\.e|u\.s|u\.k|u\.n|ph\.d)\./gi, (m) =>
+      m.replace(/\./g, DOT_TOKEN)
+    )
+    .replace(
+      /\b(mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|inc|ltd|co|fig|no|approx)\./gi,
+      (m) => m.replace(/\./g, DOT_TOKEN)
+    )
+    .replace(/(\d)\.(\d)/g, `$1${DOT_TOKEN}$2`);
+
+  const matches = protectedText.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) || [protectedText];
+  return matches
+    .map((s) => s.replace(new RegExp(DOT_TOKEN, 'g'), '.').trim())
+    .filter(Boolean);
+}
+
+function formatSeconds(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function distributeWordTimings(
+  sentence: string,
+  startSec: number,
+  endSec: number
+): Record<number, WordTiming> {
+  const tokens = sentence.split(/(\s+)/);
+  const wordEntries: { tIdx: number; weight: number }[] = [];
+
+  tokens.forEach((tok, tIdx) => {
+    if (/^\s+$/.test(tok)) return;
+    const cleaned = tok.replace(/[^a-zA-Z0-9']/g, '');
+    if (!cleaned) return;
+    wordEntries.push({
+      tIdx,
+      weight: Math.max(2, cleaned.length) + 1,
+    });
+  });
+
+  const totalWeight = wordEntries.reduce((acc, item) => acc + item.weight, 0);
+  const totalDur = Math.max(0.4, endSec - startSec);
+  const map: Record<number, WordTiming> = {};
+
+  let cur = startSec;
+  wordEntries.forEach((entry) => {
+    const dur = (entry.weight / Math.max(totalWeight, 1)) * totalDur;
+    map[entry.tIdx] = { start: cur, end: cur + dur };
+    cur += dur;
+  });
+
+  return map;
+}
+
+function buildSentenceTimings(
+  sentences: string[],
+  segments?: TranscriptSegment[]
+): SentenceTiming[] {
+  if (!sentences.length || !segments || segments.length === 0) {
+    return sentences.map(() => ({ start: null, end: null, wordTimings: {} }));
+  }
+
+  const flatTokens: { tok: string; segIdx: number; wStart: number; wEnd: number }[] = [];
+  segments.forEach((seg, idx) => {
+    const segWords = (seg.text || '').toLowerCase().match(/[a-z0-9']+/g) || [];
+    if (!segWords.length) return;
+
+    const segStart = Number(seg.start) || 0;
+    const segEnd = Math.max(segStart + 0.3, Number(seg.end) || segStart + 1);
+    const segDur = segEnd - segStart;
+    const weights = segWords.map((w) => Math.max(2, w.length) + 1);
+    const totalW = weights.reduce((a, b) => a + b, 0);
+
+    let tCursor = segStart;
+    segWords.forEach((tok, wIdx) => {
+      const wDur = (weights[wIdx] / Math.max(totalW, 1)) * segDur;
+      flatTokens.push({
+        tok,
+        segIdx: idx,
+        wStart: tCursor,
+        wEnd: tCursor + wDur,
+      });
+      tCursor += wDur;
+    });
+  });
+
+  if (flatTokens.length === 0) {
+    return sentences.map(() => ({ start: null, end: null, wordTimings: {} }));
+  }
+
+  const wordsOnly = flatTokens.map((x) => x.tok);
+  const m = wordsOnly.length;
+  let cursor = 0;
+
+  return sentences.map((sentence) => {
+    const tokens = sentence.split(/(\s+)/);
+    const tokenSubwords: { tIdx: number; subwords: string[] }[] = [];
+    const targetTokens: string[] = [];
+
+    tokens.forEach((tok, tIdx) => {
+      if (/^\s+$/.test(tok)) return;
+      const subwords = tok.toLowerCase().match(/[a-z0-9']+/g) || [];
+      if (subwords.length > 0) {
+        tokenSubwords.push({ tIdx, subwords });
+        subwords.forEach((sw) => targetTokens.push(sw));
+      }
+    });
+
+    const n = targetTokens.length;
+    if (n === 0) return { start: null, end: null, wordTimings: {} };
+
+    const searchFrom = Math.max(0, cursor - 4);
+    const searchLimit = Math.min(m, cursor + 160);
+
+    for (let i = searchFrom; i <= searchLimit - n; i++) {
+      let matched = true;
+      for (let j = 0; j < n; j++) {
+        if (wordsOnly[i + j] !== targetTokens[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        const wordTimings: Record<number, WordTiming> = {};
+        let subOffset = 0;
+        tokenSubwords.forEach(({ tIdx, subwords }) => {
+          const firstFlat = flatTokens[i + subOffset];
+          const lastFlat = flatTokens[i + subOffset + subwords.length - 1];
+          wordTimings[tIdx] = {
+            start: firstFlat.wStart,
+            end: lastFlat.wEnd,
+          };
+          subOffset += subwords.length;
+        });
+
+        const startSec = flatTokens[i].wStart;
+        const endSec = flatTokens[i + n - 1].wEnd;
+        cursor = i + n;
+        return { start: startSec, end: endSec, wordTimings };
+      }
+    }
+
+    const targetSet = new Set(targetTokens);
+    let bestScore = 0;
+    let bestRange: [number, number] | null = null;
+    const win = Math.min(n, m - searchFrom);
+
+    if (win > 0) {
+      for (let i = searchFrom; i <= Math.min(m, searchLimit) - win; i++) {
+        const windowSet = new Set(wordsOnly.slice(i, i + win));
+        let common = 0;
+        targetSet.forEach((t) => {
+          if (windowSet.has(t)) common++;
+        });
+        const score = common / Math.max(targetSet.size, 1);
+        if (score > bestScore) {
+          bestScore = score;
+          bestRange = [i, i + win - 1];
+        }
+      }
+    }
+
+    if (bestRange && bestScore >= 0.65) {
+      const startSec = flatTokens[bestRange[0]].wStart;
+      const endSec = flatTokens[bestRange[1]].wEnd;
+      cursor = bestRange[1] + 1;
+      return {
+        start: startSec,
+        end: endSec,
+        wordTimings: distributeWordTimings(sentence, startSec, endSec),
+      };
+    }
+
+    return { start: null, end: null, wordTimings: {} };
+  });
 }
 
 export default function TextsScreen() {
@@ -50,10 +252,47 @@ export default function TextsScreen() {
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
 
-  // Kelime anlamı modalı
-  const [lookupWord, setLookupWord] = useState<WordLookupResult | null>(null);
-  const [isLookingUp, setIsLookingUp] = useState(false);
-  const [isSavingWord, setIsSavingWord] = useState(false);
+  // Cümle bazlı Türkçe çeviri & ses durumları
+  const [sentenceTranslations, setSentenceTranslations] = useState<Record<string, string>>({});
+  const [openSentenceKeys, setOpenSentenceKeys] = useState<Record<string, boolean>>({});
+  const [loadingSentenceKeys, setLoadingSentenceKeys] = useState<Record<string, boolean>>({});
+  const [playingSentenceKey, setPlayingSentenceKey] = useState<string | null>(null);
+
+  // YouTube oynatıcı & canlı kelime senkronizasyon durumları
+  const playerRef = useRef<any>(null);
+  const scrollViewRef = useRef<any>(null);
+  const sentenceYMap = useRef<Record<number, number>>({});
+  const syncAnchorRef = useRef<{ videoTime: number; wallMs: number }>({
+    videoTime: 0,
+    wallMs: 0,
+  });
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [activeSentenceIdx, setActiveSentenceIdx] = useState<number>(-1);
+  const [activeWordTokenIdx, setActiveWordTokenIdx] = useState<number>(-1);
+  const [autoScroll, setAutoScroll] = useState(true);
+
+  // Kelime anlamı modalı (UK/US, IPA, Sözlüğe Ekle)
+  const [lookupTarget, setLookupTarget] = useState<{
+    word: string;
+    contextSentence: string;
+    level?: string;
+    translation?: string;
+    definition?: string;
+  } | null>(null);
+
+  const isYouTubeText = !!selectedText?.videoId;
+
+  const sentences = useMemo(
+    () => splitIntoSentences(selectedText?.content || ''),
+    [selectedText?.content]
+  );
+
+  const sentenceTimings = useMemo(
+    () => buildSentenceTimings(sentences, selectedText?.segments),
+    [sentences, selectedText?.segments]
+  );
 
   const loadData = async () => {
     try {
@@ -76,7 +315,7 @@ export default function TextsScreen() {
           setSavedWordsMap(map);
         }
       }
-    } catch (e) {
+    } catch {
       // Sessiz geç
     }
   };
@@ -84,8 +323,188 @@ export default function TextsScreen() {
   useFocusEffect(
     useCallback(() => {
       loadData();
+      return () => {
+        setIsPlaying(false);
+        stopNaturalAudio();
+      };
     }, [])
   );
+
+  useEffect(() => {
+    sentenceYMap.current = {};
+    syncAnchorRef.current = { videoTime: 0, wallMs: Date.now() };
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setActiveSentenceIdx(-1);
+    setActiveWordTokenIdx(-1);
+
+    if (!selectedText) return;
+
+    let cancelled = false;
+    const allSentences = splitIntoSentences(selectedText.content);
+
+    (async () => {
+      try {
+        const token = await AsyncStorage.getItem('userToken');
+        if (token && allSentences.length > 0) {
+          const chunkSize = 40;
+          for (let offset = 0; offset < allSentences.length; offset += chunkSize) {
+            if (cancelled) break;
+            const chunk = allSentences.slice(offset, offset + chunkSize);
+            const res = await fetch(`${API_URL}/api/word-lookup/`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                sentences: chunk,
+                mode: 'translate_batch',
+              }),
+            });
+            if (res.ok && !cancelled) {
+              const data = await res.json();
+              const trMap = data.translations || {};
+              setSentenceTranslations((prev) => {
+                const next = { ...prev };
+                chunk.forEach((s, localIdx) => {
+                  const key = `${selectedText.id}-${offset + localIdx}`;
+                  if (trMap[s]) next[key] = trMap[s];
+                });
+                return next;
+              });
+            }
+          }
+        }
+      } catch {
+        // Sessiz geç
+      }
+
+      if (!selectedText.videoId) {
+        for (const sentence of allSentences.slice(0, 5)) {
+          if (cancelled) break;
+          await prefetchNaturalAudio({
+            text: sentence,
+            accent: 'en-US',
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedText]);
+
+  useEffect(() => {
+    if (!isYouTubeText || !isPlaying) return;
+
+    const syncTimer = setInterval(async () => {
+      try {
+        const reqStart = Date.now();
+        const t = await playerRef.current?.getCurrentTime?.();
+        const rttSec = (Date.now() - reqStart) / 2000;
+        if (typeof t === 'number' && !Number.isNaN(t)) {
+          syncAnchorRef.current = {
+            videoTime: t + rttSec,
+            wallMs: Date.now(),
+          };
+          setCurrentTime(t);
+        }
+
+        if (duration <= 0) {
+          const d = await playerRef.current?.getDuration?.();
+          if (typeof d === 'number' && d > 0) setDuration(d);
+        }
+      } catch {
+        // Sessiz geç
+      }
+    }, 350);
+
+    return () => clearInterval(syncTimer);
+  }, [isYouTubeText, isPlaying, duration]);
+
+  useEffect(() => {
+    if (!isYouTubeText || !isPlaying) return;
+
+    const tickTimer = setInterval(() => {
+      const anchor = syncAnchorRef.current;
+      if (anchor.wallMs === 0) return;
+
+      const elapsed = (Date.now() - anchor.wallMs) / 1000;
+      const t = anchor.videoTime + elapsed + SYNC_LEAD_SEC;
+
+      let foundSentIdx = -1;
+      for (let i = 0; i < sentenceTimings.length; i++) {
+        const item = sentenceTimings[i];
+        if (item.start == null || item.end == null) continue;
+        if (t >= item.start - 0.08 && t <= item.end + 0.08) {
+          foundSentIdx = i;
+          break;
+        }
+        if (t >= item.start) {
+          foundSentIdx = i;
+        }
+      }
+
+      let foundWordIdx = -1;
+      if (foundSentIdx >= 0) {
+        const wtMap = sentenceTimings[foundSentIdx].wordTimings;
+        const entries = Object.entries(wtMap);
+        for (let k = 0; k < entries.length; k++) {
+          const tIdx = Number(entries[k][0]);
+          const wt = entries[k][1];
+          if (t >= wt.start && t <= wt.end) {
+            foundWordIdx = tIdx;
+            break;
+          }
+          if (t >= wt.start) {
+            foundWordIdx = tIdx;
+          }
+        }
+      }
+
+      setActiveSentenceIdx((prev) => (prev !== foundSentIdx ? foundSentIdx : prev));
+      setActiveWordTokenIdx((prev) => (prev !== foundWordIdx ? foundWordIdx : prev));
+    }, 60);
+
+    return () => clearInterval(tickTimer);
+  }, [isYouTubeText, isPlaying, sentenceTimings]);
+
+  useEffect(() => {
+    if (!isYouTubeText || !autoScroll || activeSentenceIdx < 0) return;
+    const targetY = sentenceYMap.current[activeSentenceIdx];
+    if (typeof targetY === 'number') {
+      scrollViewRef.current?.scrollTo?.({
+        y: Math.max(0, targetY - 14),
+        animated: true,
+      });
+    }
+  }, [activeSentenceIdx, autoScroll, isYouTubeText]);
+
+  const handleSeekRelative = async (deltaSec: number) => {
+    try {
+      const current = (await playerRef.current?.getCurrentTime?.()) ?? currentTime;
+      const maxDur = duration > 0 ? duration : current + 60;
+      const target = Math.max(0, Math.min(maxDur, current + deltaSec));
+      playerRef.current?.seekTo?.(target, true);
+      syncAnchorRef.current = { videoTime: target, wallMs: Date.now() };
+      setCurrentTime(target);
+    } catch {
+      // Sessiz geç
+    }
+  };
+
+  const handleRestartVideo = () => {
+    playerRef.current?.seekTo?.(0, true);
+    syncAnchorRef.current = { videoTime: 0, wallMs: Date.now() };
+    setCurrentTime(0);
+    setActiveSentenceIdx(0);
+    setActiveWordTokenIdx(0);
+    setIsPlaying(true);
+    scrollViewRef.current?.scrollTo?.({ y: 0, animated: true });
+  };
 
   const handleAddText = async () => {
     if (!newContent.trim()) {
@@ -128,135 +547,91 @@ export default function TextsScreen() {
     ]);
   };
 
-  const findContextSentence = (fullText: string, word: string) => {
-    const sentences = fullText.split(/(?<=[.!?])\s+/);
-    const found = sentences.find((s) =>
-      s.toLowerCase().includes(word.toLowerCase())
-    );
-    return found ? found.trim() : fullText.slice(0, 140);
-  };
-
-  const handleWordPress = async (rawToken: string) => {
+  const handleWordPress = (rawToken: string, contextSentence: string) => {
     const cleaned = rawToken.replace(/[^a-zA-Z'-]/g, '').trim();
-    if (!cleaned || cleaned.length < 2 || !selectedText) return;
+    if (!cleaned || cleaned.length < 2) return;
+
+    if (isYouTubeText && isPlaying) {
+      setIsPlaying(false);
+    }
 
     const lower = cleaned.toLowerCase();
-    const context = findContextSentence(selectedText.content, cleaned);
+    const existing = savedWordsMap[lower];
 
-    // 1. Önce kullanıcının sözlüğünde var mı bak (anında açılır)
-    if (savedWordsMap[lower]) {
-      const existing = savedWordsMap[lower];
-      setLookupWord({
-        word: existing.word,
-        cefr_level: existing.cefr_level || 'B2',
-        translation: existing.translation,
-        definition: existing.definition,
-        context_sentence: existing.context_sentence || context,
-        alreadySaved: true,
-      });
+    setLookupTarget({
+      word: cleaned,
+      contextSentence,
+      level: existing?.cefr_level || 'B2',
+      translation: existing?.translation || '',
+      definition: existing?.definition || '',
+    });
+  };
+
+  const handleSpeakOrSeekSentence = async (idx: number, sKey: string, sentence: string) => {
+    const timing = sentenceTimings[idx];
+
+    if (isYouTubeText && timing && timing.start != null) {
+      const targetSec = Math.max(0, timing.start);
+      playerRef.current?.seekTo?.(targetSec, true);
+      syncAnchorRef.current = { videoTime: targetSec, wallMs: Date.now() };
+      setCurrentTime(targetSec);
+      setActiveSentenceIdx(idx);
+      setActiveWordTokenIdx(0);
+      setIsPlaying(true);
       return;
     }
 
-    // 2. Sözlükte yoksa sadece bu tek kelimeyi /api/word-lookup/ ile çek
-    setIsLookingUp(true);
-    setLookupWord({
-      word: cleaned,
-      cefr_level: 'B2',
-      translation: 'Anlamı getiriliyor...',
-      definition: '',
-      context_sentence: context,
-      alreadySaved: false,
-    });
-
+    setPlayingSentenceKey(sKey);
     try {
-      const token = await AsyncStorage.getItem('userToken');
-      const response = await fetch(`${API_URL}/api/word-lookup/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ word: cleaned, context }),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setLookupWord({
-          word: data.kelime || cleaned,
-          cefr_level: 'B2',
-          translation: data.turkce_ceviri || 'Çeviri bulunamadı',
-          definition: data.ingilizce_tanim || '',
-          context_sentence: context,
-          alreadySaved: false,
-        });
-        setIsLookingUp(false);
-        return;
-      }
-
-      setLookupWord({
-        word: cleaned,
-        cefr_level: 'B2',
-        translation: 'Bağlamdan seçilen kelime',
-        definition: 'Bu kelimeyi sözlüğüne ekleyip daha sonra kartlarda çalışabilirsin.',
-        context_sentence: context,
-        alreadySaved: false,
-      });
-    } catch (e) {
-      setLookupWord({
-        word: cleaned,
-        cefr_level: 'B2',
-        translation: 'Bağlantı sağlanamadı',
-        definition: 'Sunucu yanıt vermedi, ancak kelimeyi yine de kaydedebilirsin.',
-        context_sentence: context,
-        alreadySaved: false,
+      await playNaturalAudio({
+        text: sentence,
+        accent: 'en-US',
       });
     } finally {
-      setIsLookingUp(false);
+      setPlayingSentenceKey(null);
     }
   };
 
-  const handleSaveLookedUpWord = async () => {
-    if (!lookupWord || lookupWord.alreadySaved) return;
-    setIsSavingWord(true);
+  const handleToggleSentenceTranslation = async (key: string, sentence: string) => {
+    const isOpen = !!openSentenceKeys[key];
+    if (isOpen) {
+      setOpenSentenceKeys((prev) => ({ ...prev, [key]: false }));
+      return;
+    }
+
+    setOpenSentenceKeys((prev) => ({ ...prev, [key]: true }));
+    if (sentenceTranslations[key]) return;
+
+    setLoadingSentenceKeys((prev) => ({ ...prev, [key]: true }));
     try {
       const token = await AsyncStorage.getItem('userToken');
-      const response = await fetch(`${API_URL}/api/contextual-words/`, {
+      const res = await fetch(`${API_URL}/api/word-lookup/`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          word: lookupWord.word,
-          cefr_level: lookupWord.cefr_level || 'B2',
-          translation: lookupWord.translation,
-          definition: lookupWord.definition,
-          context_sentence: lookupWord.context_sentence,
-          status: 'new',
+          context: sentence,
+          mode: 'translate_sentence',
         }),
       });
-
-      if (response.ok) {
-        const savedData = await response.json();
-        setSavedWordsMap((prev) => ({
+      if (res.ok) {
+        const data = await res.json();
+        setSentenceTranslations((prev) => ({
           ...prev,
-          [lookupWord.word.toLowerCase()]: savedData,
+          [key]: data.ornek_ceviri || 'Çeviri bulunamadı.',
         }));
-        setLookupWord((prev) => (prev ? { ...prev, alreadySaved: true } : null));
-      } else {
-        Alert.alert('Hata', 'Kelime sözlüğe eklenemedi.');
       }
-    } catch (e) {
-      Alert.alert('Hata', 'Sunucuya ulaşılamadı.');
+    } catch {
+      setSentenceTranslations((prev) => ({ ...prev, [key]: 'Çeviri getirilemedi.' }));
     } finally {
-      setIsSavingWord(false);
+      setLoadingSentenceKeys((prev) => ({ ...prev, [key]: false }));
     }
   };
 
   // OKUMA MODU EKRANI
   if (selectedText) {
-    const tokens = selectedText.content.split(/(\s+)/);
-
     return (
       <ImageBackground source={bgSource} style={styles.backgroundImage}>
         <LinearGradient
@@ -266,7 +641,12 @@ export default function TextsScreen() {
           <SafeAreaView style={styles.container}>
             <View style={styles.readerHeader}>
               <TouchableOpacity
-                onPress={() => setSelectedText(null)}
+                onPress={() => {
+                  setIsPlaying(false);
+                  stopNaturalAudio();
+                  setSelectedText(null);
+                  setOpenSentenceKeys({});
+                }}
                 style={styles.iconButton}
               >
                 <Ionicons name="arrow-back" size={22} color="#C4B5FD" />
@@ -292,121 +672,278 @@ export default function TextsScreen() {
               </View>
             </View>
 
+            {isYouTubeText && selectedText.videoId ? (
+              <View style={styles.youtubeWrapper}>
+                <View style={styles.youtubeFrame}>
+                  <YoutubePlayerView
+                    ref={playerRef}
+                    height={196}
+                    play={isPlaying}
+                    videoId={selectedText.videoId}
+                    webViewProps={{
+                      mediaPlaybackRequiresUserAction: false,
+                      allowsInlineMediaPlayback: true,
+                      sharedCookiesEnabled: true,
+                      thirdPartyCookiesEnabled: true,
+                    }}
+                    webViewStyle={{ opacity: 0.99 }}
+                    initialPlayerParams={{
+                      controls: true,
+                      modestbranding: true,
+                      rel: false,
+                    }}
+                    onReady={() => {
+                      playerRef.current
+                        ?.getDuration?.()
+                        .then((d: number) => {
+                          if (typeof d === 'number' && d > 0) setDuration(d);
+                        })
+                        .catch(() => {});
+                    }}
+                    onChangeState={(state: string) => {
+                      if (state === 'playing') {
+                        playerRef.current
+                          ?.getCurrentTime?.()
+                          .then((t: number) => {
+                            if (typeof t === 'number' && !Number.isNaN(t)) {
+                              syncAnchorRef.current = { videoTime: t, wallMs: Date.now() };
+                              setCurrentTime(t);
+                            }
+                          })
+                          .catch(() => {});
+                        setIsPlaying(true);
+                      } else if (state === 'paused' || state === 'ended') {
+                        setIsPlaying(false);
+                      }
+                    }}
+                  />
+                </View>
+
+                <BlurView intensity={45} tint="dark" style={styles.controlBar}>
+                  <TouchableOpacity
+                    style={styles.ctrlBtn}
+                    onPress={handleRestartVideo}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="play-skip-back" size={17} color="#E2E8F0" />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.ctrlBtn}
+                    onPress={() => handleSeekRelative(-5)}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="play-back" size={16} color="#E2E8F0" />
+                    <Text style={styles.ctrlSubText}>5s</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.playPauseBtn}
+                    onPress={() => {
+                      setIsPlaying((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          syncAnchorRef.current = {
+                            videoTime: currentTime,
+                            wallMs: Date.now(),
+                          };
+                        }
+                        return next;
+                      });
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons
+                      name={isPlaying ? 'pause' : 'play'}
+                      size={20}
+                      color="#130B29"
+                    />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.ctrlBtn}
+                    onPress={() => handleSeekRelative(5)}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="play-forward" size={16} color="#E2E8F0" />
+                    <Text style={styles.ctrlSubText}>5s</Text>
+                  </TouchableOpacity>
+
+                  <Text style={styles.timeText}>
+                    {formatSeconds(currentTime)}
+                    {duration > 0 ? ` / ${formatSeconds(duration)}` : ''}
+                  </Text>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.autoScrollBtn,
+                      autoScroll && styles.autoScrollBtnActive,
+                    ]}
+                    onPress={() => setAutoScroll((prev) => !prev)}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons
+                      name="locate"
+                      size={15}
+                      color={autoScroll ? '#130B29' : '#94A3B8'}
+                    />
+                  </TouchableOpacity>
+                </BlurView>
+              </View>
+            ) : null}
+
             <View style={styles.readerHintBar}>
               <Ionicons name="hand-left-outline" size={14} color="#FEF08A" />
               <Text style={styles.readerHintText}>
-                Anlamını görmek istediğin herhangi bir kelimeye dokun
+                {isYouTubeText
+                  ? 'Cümledeki oynat ikonuna dokunup o ana atla • Kelimeye dokunup anlamını gör'
+                  : 'Kelimeye dokunup anlamını gör • Alttan cümle çevirisini aç'}
               </Text>
             </View>
 
             <ScrollView
+              ref={scrollViewRef}
               contentContainerStyle={styles.readerScroll}
               showsVerticalScrollIndicator={false}
             >
-              <BlurView intensity={40} tint="dark" style={styles.readerCard}>
-                <Text style={[styles.readerText, { fontSize, lineHeight: fontSize * 1.65 }]}>
-                  {tokens.map((token, idx) => {
-                    if (/^\s+$/.test(token)) {
-                      return token;
-                    }
-                    const clean = token.replace(/[^a-zA-Z'-]/g, '').toLowerCase();
-                    const isSaved = !!savedWordsMap[clean];
+              {sentences.map((sentence, idx) => {
+                const sKey = `${selectedText.id}-${idx}`;
+                const isTrOpen = !!openSentenceKeys[sKey];
+                const isTrLoading = !!loadingSentenceKeys[sKey];
+                const isPlayingEdge = playingSentenceKey === sKey;
+                const isActiveSentence = isYouTubeText && activeSentenceIdx === idx;
+                const tokens = sentence.split(/(\s+)/);
 
-                    return (
-                      <Text
-                        key={idx}
-                        onPress={() => handleWordPress(token)}
-                        style={isSaved ? styles.highlightedWord : undefined}
-                      >
-                        {token}
-                      </Text>
-                    );
-                  })}
-                </Text>
-              </BlurView>
-            </ScrollView>
+                return (
+                  <View
+                    key={sKey}
+                    onLayout={(e) => {
+                      sentenceYMap.current[idx] = e.nativeEvent.layout.y;
+                    }}
+                  >
+                    <BlurView
+                      intensity={isActiveSentence ? 52 : 40}
+                      tint="dark"
+                      style={[
+                        styles.sentenceCard,
+                        isActiveSentence && styles.sentenceCardActive,
+                      ]}
+                    >
+                      <View style={styles.sentenceTopRow}>
+                        <Text
+                          style={[
+                            styles.readerText,
+                            { fontSize, lineHeight: fontSize * 1.65, flex: 1 },
+                          ]}
+                        >
+                          {tokens.map((token, tIdx) => {
+                            if (/^\s+$/.test(token)) {
+                              return token;
+                            }
+                            const clean = token.replace(/[^a-zA-Z'-]/g, '').toLowerCase();
+                            const isSaved = !!savedWordsMap[clean];
+                            const isSpokenWord =
+                              isActiveSentence && activeWordTokenIdx === tIdx;
 
-            {/* KELİME ANLAMI MODALI */}
-            <Modal
-              visible={!!lookupWord}
-              transparent
-              animationType="slide"
-              onRequestClose={() => setLookupWord(null)}
-            >
-              <TouchableOpacity
-                style={styles.modalBackdrop}
-                activeOpacity={1}
-                onPress={() => setLookupWord(null)}
-              >
-                <TouchableOpacity activeOpacity={1} style={{ width: '100%' }}>
-                  <BlurView intensity={65} tint="dark" style={styles.lookupCard}>
-                    <View style={styles.lookupHeader}>
-                      <View style={styles.lookupTitleRow}>
-                        <Text style={styles.lookupWordTitle}>{lookupWord?.word}</Text>
-                        <View style={styles.levelBadge}>
-                          <Text style={styles.levelBadgeText}>
-                            {lookupWord?.cefr_level || 'B2'}
-                          </Text>
-                        </View>
-                      </View>
-                      <TouchableOpacity onPress={() => setLookupWord(null)}>
-                        <Ionicons name="close" size={24} color="#C4B5FD" />
-                      </TouchableOpacity>
-                    </View>
-
-                    {isLookingUp ? (
-                      <View style={styles.lookupLoading}>
-                        <ActivityIndicator size="small" color="#FEF08A" />
-                        <Text style={styles.lookupLoadingText}>
-                          Anlamı analiz ediliyor...
+                            return (
+                              <Text
+                                key={`${sKey}-${tIdx}`}
+                                onPress={() => handleWordPress(token, sentence)}
+                                style={[
+                                  isSaved && styles.highlightedWord,
+                                  isSpokenWord && styles.spokenWord,
+                                ]}
+                              >
+                                {token}
+                              </Text>
+                            );
+                          })}
                         </Text>
-                      </View>
-                    ) : (
-                      <>
-                        <Text style={styles.lookupTranslation}>
-                          {lookupWord?.translation}
-                        </Text>
-                        {lookupWord?.definition ? (
-                          <Text style={styles.lookupDefinition}>
-                            {lookupWord.definition}
-                          </Text>
-                        ) : null}
 
                         <TouchableOpacity
                           style={[
-                            styles.addWordBtn,
-                            lookupWord?.alreadySaved && styles.addWordBtnSaved,
+                            styles.sentenceSpeakBtn,
+                            isActiveSentence && styles.sentenceSpeakBtnActive,
                           ]}
-                          onPress={handleSaveLookedUpWord}
-                          disabled={lookupWord?.alreadySaved || isSavingWord}
+                          onPress={() => handleSpeakOrSeekSentence(idx, sKey, sentence)}
+                          disabled={isPlayingEdge}
+                          activeOpacity={0.7}
                         >
-                          {isSavingWord ? (
-                            <ActivityIndicator size="small" color="#1E1B4B" />
+                          {isPlayingEdge ? (
+                            <ActivityIndicator
+                              size="small"
+                              color="#FEF08A"
+                              style={{ transform: [{ scale: 0.75 }] }}
+                            />
                           ) : (
-                            <>
-                              <Ionicons
-                                name={
-                                  lookupWord?.alreadySaved
-                                    ? 'checkmark-circle'
-                                    : 'add-circle-outline'
-                                }
-                                size={20}
-                                color="#1E1B4B"
-                              />
-                              <Text style={styles.addWordBtnText}>
-                                {lookupWord?.alreadySaved
-                                  ? 'Sözlüğünde Kayıtlı'
-                                  : 'Sözlüğüme Ekle'}
-                              </Text>
-                            </>
+                            <Ionicons
+                              name={isYouTubeText ? 'play' : 'volume-medium'}
+                              size={17}
+                              color={isActiveSentence ? '#2DD4BF' : '#FEF08A'}
+                            />
                           )}
                         </TouchableOpacity>
-                      </>
-                    )}
-                  </BlurView>
-                </TouchableOpacity>
-              </TouchableOpacity>
-            </Modal>
+                      </View>
+
+                      <View style={styles.trSection}>
+                        <TouchableOpacity
+                          style={styles.trToggleBtn}
+                          onPress={() => handleToggleSentenceTranslation(sKey, sentence)}
+                          activeOpacity={0.75}
+                        >
+                          <Ionicons
+                            name={isTrOpen ? 'eye-off-outline' : 'language-outline'}
+                            size={13}
+                            color="#C4B5FD"
+                          />
+                          <Text style={styles.trToggleText}>
+                            {isTrOpen ? 'Türkçe Çeviriyi Gizle' : 'Türkçe Çeviri'}
+                          </Text>
+                          <Ionicons
+                            name={isTrOpen ? 'chevron-up' : 'chevron-down'}
+                            size={13}
+                            color="#C4B5FD"
+                          />
+                        </TouchableOpacity>
+
+                        {isTrOpen ? (
+                          isTrLoading ? (
+                            <ActivityIndicator
+                              size="small"
+                              color="#FEF08A"
+                              style={{ marginTop: 8, alignSelf: 'flex-start' }}
+                            />
+                          ) : (
+                            <Text style={styles.sentenceTrText}>
+                              {sentenceTranslations[sKey] || 'Çeviri bulunamadı.'}
+                            </Text>
+                          )
+                        ) : null}
+                      </View>
+                    </BlurView>
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            <WordLookupModal
+              visible={!!lookupTarget}
+              word={lookupTarget?.word || ''}
+              contextSentence={lookupTarget?.contextSentence || ''}
+              initialLevel={lookupTarget?.level || 'B2'}
+              initialTranslation={lookupTarget?.translation || ''}
+              initialDefinition={lookupTarget?.definition || ''}
+              onClose={() => setLookupTarget(null)}
+              onWordSaved={() => {
+                if (lookupTarget?.word) {
+                  const key = lookupTarget.word.toLowerCase();
+                  setSavedWordsMap((prev) => ({
+                    ...prev,
+                    [key]: { word: lookupTarget.word },
+                  }));
+                }
+              }}
+            />
           </SafeAreaView>
         </LinearGradient>
       </ImageBackground>
@@ -452,9 +989,9 @@ export default function TextsScreen() {
                     <View style={styles.textCardHeader}>
                       <View style={styles.textTitleRow}>
                         <Ionicons
-                          name={item.type === 'link' ? 'link' : 'document-text'}
+                          name={item.videoId ? 'logo-youtube' : item.type === 'link' ? 'link' : 'document-text'}
                           size={18}
-                          color="#FEF08A"
+                          color={item.videoId ? '#2DD4BF' : '#FEF08A'}
                         />
                         <Text style={styles.textTitle} numberOfLines={1}>
                           {item.title}
@@ -475,7 +1012,9 @@ export default function TextsScreen() {
                     <View style={styles.textFooter}>
                       <Text style={styles.textDate}>{item.date}</Text>
                       <View style={styles.readPill}>
-                        <Text style={styles.readPillText}>Oku</Text>
+                        <Text style={styles.readPillText}>
+                          {item.videoId ? 'İzle & Oku' : 'Oku'}
+                        </Text>
                         <Ionicons name="chevron-forward" size={14} color="#FEF08A" />
                       </View>
                     </View>
@@ -590,7 +1129,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingVertical: 10,
     gap: 10,
   },
   iconButton: { padding: 8, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 12 },
@@ -605,28 +1144,142 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(254, 240, 138, 0.3)',
   },
   fontBtnText: { color: '#FEF08A', fontSize: 13, fontWeight: 'bold' },
+
+  // YOUTUBE PLAYER + CONTROLS
+  youtubeWrapper: {
+    paddingHorizontal: 18,
+    marginBottom: 10,
+  },
+  youtubeFrame: {
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(45, 212, 191, 0.45)',
+    backgroundColor: '#000',
+  },
+  controlBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: 'rgba(30, 15, 50, 0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(196, 181, 253, 0.25)',
+    overflow: 'hidden',
+  },
+  ctrlBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  ctrlSubText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
+  playPauseBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#2DD4BF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeText: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  autoScrollBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  autoScrollBtnActive: {
+    backgroundColor: '#2DD4BF',
+  },
+
   readerHintBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    marginBottom: 12,
+    paddingHorizontal: 18,
+    marginBottom: 10,
   },
-  readerHintText: { color: '#C4B5FD', fontSize: 12 },
-  readerScroll: { paddingHorizontal: 18, paddingBottom: 32 },
-  readerCard: {
+  readerHintText: { color: '#C4B5FD', fontSize: 12, textAlign: 'center' },
+  readerScroll: { paddingHorizontal: 18, paddingBottom: 32, gap: 12 },
+  sentenceCard: {
     backgroundColor: 'rgba(30, 15, 50, 0.55)',
-    padding: 22,
-    borderRadius: 26,
+    padding: 18,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(254, 240, 138, 0.25)',
+    borderColor: 'rgba(254, 240, 138, 0.22)',
     overflow: 'hidden',
+  },
+  sentenceCardActive: {
+    backgroundColor: 'rgba(45, 212, 191, 0.09)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(45, 212, 191, 0.55)',
+  },
+  sentenceTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  sentenceSpeakBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    padding: 7,
+    borderRadius: 50,
+    marginTop: 2,
+  },
+  sentenceSpeakBtnActive: {
+    backgroundColor: 'rgba(45, 212, 191, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.5)',
   },
   readerText: { color: '#F8FAFC', letterSpacing: 0.2 },
   highlightedWord: {
     color: '#FEF08A',
     fontWeight: 'bold',
     textDecorationLine: 'underline',
+  },
+  spokenWord: {
+    color: '#2DD4BF',
+    fontWeight: 'bold',
+  },
+  trSection: {
+    marginTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(196, 181, 253, 0.16)',
+    paddingTop: 8,
+  },
+  trToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    backgroundColor: 'rgba(196, 181, 253, 0.12)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  trToggleText: { color: '#DDD6FE', fontSize: 11, fontWeight: '600' },
+  sentenceTrText: {
+    color: '#FEF08A',
+    fontSize: 14,
+    fontStyle: 'italic',
+    lineHeight: 20,
+    marginTop: 8,
   },
 
   // MODALS
@@ -650,21 +1303,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 14,
   },
-  lookupTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   lookupWordTitle: { color: '#FDF4FF', fontSize: 22, fontWeight: 'bold', textTransform: 'capitalize' },
-  levelBadge: {
-    backgroundColor: 'rgba(254, 240, 138, 0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(254, 240, 138, 0.45)',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  levelBadgeText: { color: '#FEF08A', fontSize: 12, fontWeight: 'bold' },
-  lookupLoading: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 16 },
-  lookupLoadingText: { color: '#C4B5FD', fontSize: 14 },
-  lookupTranslation: { color: '#FEF08A', fontSize: 19, fontWeight: 'bold', marginBottom: 8 },
-  lookupDefinition: { color: '#C4B5FD', fontSize: 14, lineHeight: 20, marginBottom: 18 },
   addWordBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -675,7 +1314,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     marginTop: 14,
   },
-  addWordBtnSaved: { backgroundColor: '#86EFAC' },
   addWordBtnText: { color: '#1E1B4B', fontSize: 15, fontWeight: 'bold' },
   input: {
     backgroundColor: 'rgba(0, 0, 0, 0.35)',
