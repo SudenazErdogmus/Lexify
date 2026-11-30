@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -9,13 +9,14 @@ import {
   ImageBackground,
   Platform,
   ActivityIndicator,
-  Alert,
+  BackHandler,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import WordLookupModal from '../components/WordLookupModal';
+import LexifyAlertModal, { LexifyAlertVariant } from '../components/LexifyAlertModal';
 import {
   playNaturalAudio,
   stopNaturalAudio,
@@ -25,8 +26,19 @@ import {
 const API_URL = 'http://192.168.1.107:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 
+type EntryCategory = 'word' | 'phrasal_verb' | 'idiom';
+type ActiveView = 'hub' | EntryCategory;
+
+const PHRASAL_PARTICLES = new Set([
+  'up', 'down', 'in', 'out', 'on', 'off', 'away', 'back', 'over',
+  'through', 'around', 'about', 'into', 'onto', 'after', 'for',
+  'with', 'by', 'across', 'along', 'apart', 'aside', 'forward',
+  'together', 'under', 'without',
+]);
+
 interface WordItem {
   kelime: string;
+  kategori?: string;
   seviye?: string;
   tur?: string;
   fonetik?: string;
@@ -41,9 +53,85 @@ interface WordItem {
   clip_end?: number | null;
 }
 
+interface CustomAlertState {
+  visible: boolean;
+  title: string;
+  message: string;
+  variant?: LexifyAlertVariant;
+  icon?: keyof typeof Ionicons.glyphMap;
+  confirmText?: string;
+  cancelText?: string;
+  confirmDestructive?: boolean;
+  onConfirm: () => void;
+  onCancel?: () => void;
+}
+
+function classifyResultItem(item: WordItem): EntryCategory {
+  const rawCat = (item.kategori || '').trim().toLowerCase();
+  if (rawCat === 'phrasal_verb' || rawCat === 'phrasal verb' || rawCat === 'phrasal') {
+    return 'phrasal_verb';
+  }
+  if (rawCat === 'idiom' || rawCat === 'deyim' || rawCat === 'idioms') {
+    return 'idiom';
+  }
+  if (rawCat === 'word' || rawCat === 'kelime') {
+    return 'word';
+  }
+
+  const rawTur = (item.tur || '').trim().toLowerCase();
+  if (rawTur.includes('phrasal')) return 'phrasal_verb';
+  if (rawTur.includes('deyim') || rawTur.includes('idiom')) return 'idiom';
+
+  const tokens = (item.kelime || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1) return 'word';
+  if (tokens.length >= 2 && tokens.length <= 3 && PHRASAL_PARTICLES.has(tokens[1])) {
+    return 'phrasal_verb';
+  }
+  return 'idiom';
+}
+
+const CATEGORY_CONFIG: {
+  key: EntryCategory;
+  title: string;
+  subtitle: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  accent: string;
+  iconBg: string;
+  borderColor: string;
+}[] = [
+  {
+    key: 'word',
+    title: 'Kelimeler',
+    subtitle: 'Seviyenin üzerindeki tekil İngilizce kelimeler',
+    icon: 'book-outline',
+    accent: '#FEF08A',
+    iconBg: 'rgba(254, 240, 138, 0.16)',
+    borderColor: 'rgba(254, 240, 138, 0.36)',
+  },
+  {
+    key: 'phrasal_verb',
+    title: 'Phrasal Verbs',
+    subtitle: 'Metinde geçen fiil + edat birleşimleri',
+    icon: 'git-merge-outline',
+    accent: '#2DD4BF',
+    iconBg: 'rgba(45, 212, 191, 0.16)',
+    borderColor: 'rgba(45, 212, 191, 0.36)',
+  },
+  {
+    key: 'idiom',
+    title: 'Deyimler (Idioms)',
+    subtitle: 'Günlük İngilizce deyimler ve kalıp ifadeler',
+    icon: 'sparkles-outline',
+    accent: '#F472B6',
+    iconBg: 'rgba(244, 114, 182, 0.16)',
+    borderColor: 'rgba(244, 114, 182, 0.36)',
+  },
+];
+
 export default function ResultScreen({ route, navigation }: any) {
   const { contentType, content } = route?.params || {};
   const [words, setWords] = useState<WordItem[]>([]);
+  const [activeView, setActiveView] = useState<ActiveView>('hub');
   const [saved, setSaved] = useState<string[]>([]);
   const [savingWord, setSavingWord] = useState<string | null>(null);
   const [loadingExampleWord, setLoadingExampleWord] = useState<string | null>(null);
@@ -59,6 +147,35 @@ export default function ResultScreen({ route, navigation }: any) {
     contextSentence: string;
   } | null>(null);
 
+  const [alertState, setAlertState] = useState<CustomAlertState>({
+    visible: false,
+    title: '',
+    message: '',
+    onConfirm: () => {},
+  });
+
+  const closeAlert = useCallback(() => {
+    setAlertState((prev) => ({ ...prev, visible: false }));
+  }, []);
+
+  const showAlert = useCallback(
+    (config: Omit<CustomAlertState, 'visible'>) => {
+      setAlertState({
+        ...config,
+        visible: true,
+        onConfirm: () => {
+          closeAlert();
+          config.onConfirm();
+        },
+        onCancel: () => {
+          closeAlert();
+          config.onCancel?.();
+        },
+      });
+    },
+    [closeAlert]
+  );
+
   useEffect(() => {
     analyzeContent();
     return () => {
@@ -66,7 +183,7 @@ export default function ResultScreen({ route, navigation }: any) {
     };
   }, []);
 
-  // Kelimeler geldiğinde ilk 8 kelimenin US/UK ve bağlam seslerini arka planda telefona ön-indir
+  // İlk 8 kaydın US/UK ve bağlam seslerini arka planda telefona ön-indir
   useEffect(() => {
     if (!words.length) return;
     let cancelled = false;
@@ -97,6 +214,76 @@ export default function ResultScreen({ route, navigation }: any) {
     };
   }, [words.length]);
 
+  const categorized = useMemo(() => {
+    const map: Record<EntryCategory, WordItem[]> = {
+      word: [],
+      phrasal_verb: [],
+      idiom: [],
+    };
+    for (const item of words) {
+      map[classifyResultItem(item)].push(item);
+    }
+    return map;
+  }, [words]);
+
+  const allSaved = words.length > 0 && saved.length === words.length;
+
+  const handleExitAttempt = useCallback(() => {
+    if (alertState.visible) {
+      closeAlert();
+      return;
+    }
+
+    // Kategori ekranındaysak uyarısız 3 butonlu Analiz Sonucu ekranına dön
+    if (activeView !== 'hub') {
+      stopNaturalAudio();
+      setActiveView('hub');
+      return;
+    }
+
+    // Yükleniyorsa, hata varsa, sonuç yoksa veya hepsi eklendiyse direkt çık
+    if (isLoading || !!errorMessage || words.length === 0 || allSaved) {
+      stopNaturalAudio();
+      navigation.goBack();
+      return;
+    }
+
+    const remainingCount = words.length - saved.length;
+    showAlert({
+      title: 'Analiz Ekranından Çık',
+      message: `Henüz sözlüğüne eklemediğin ${remainingCount} ifade var. Tüm bilmediğin kelimeleri, phrasal verb ve deyimleri sözlüğüne eklediğinden emin misin?\n\nBu analiz ekranına tekrar dönülemez.`,
+      variant: 'warning',
+      icon: 'bookmark-outline',
+      cancelText: 'Hayır, Kal',
+      confirmText: 'Evet, Çık',
+      confirmDestructive: true,
+      onConfirm: () => {
+        stopNaturalAudio();
+        navigation.goBack();
+      },
+    });
+  }, [
+    alertState.visible,
+    closeAlert,
+    activeView,
+    isLoading,
+    errorMessage,
+    words.length,
+    saved.length,
+    allSaved,
+    navigation,
+    showAlert,
+  ]);
+
+  // Android fiziksel geri tuşunu da aynı mantığa bağla
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleExitAttempt();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleExitAttempt]);
+
   const toggleExampleTranslation = (key: string) => {
     setExpandedExamples((prev) => ({
       ...prev,
@@ -104,7 +291,7 @@ export default function ResultScreen({ route, navigation }: any) {
     }));
   };
 
-  const toggleContextTranslation = async (item: WordItem, key: string, index: number) => {
+  const toggleContextTranslation = async (item: WordItem, key: string) => {
     const isOpen = !!expandedContexts[key];
     if (isOpen) {
       setExpandedContexts((prev) => ({ ...prev, [key]: false }));
@@ -133,8 +320,10 @@ export default function ResultScreen({ route, navigation }: any) {
       const data = await response.json();
       if (response.ok && data.ornek_ceviri) {
         setWords((prev) =>
-          prev.map((w, i) =>
-            i === index ? { ...w, baglam_ceviri: data.ornek_ceviri } : w
+          prev.map((w) =>
+            w.kelime === item.kelime && w.baglam === item.baglam
+              ? { ...w, baglam_ceviri: data.ornek_ceviri }
+              : w
           )
         );
       }
@@ -173,7 +362,7 @@ export default function ResultScreen({ route, navigation }: any) {
     }
   };
 
-  const generateExampleForWord = async (item: WordItem, index: number) => {
+  const generateExampleForWord = async (item: WordItem) => {
     setLoadingExampleWord(item.kelime);
     try {
       const token = await AsyncStorage.getItem('userToken');
@@ -193,8 +382,8 @@ export default function ResultScreen({ route, navigation }: any) {
       const data = await response.json();
       if (response.ok && data.ornek_cumle) {
         setWords((prev) =>
-          prev.map((w, i) =>
-            i === index
+          prev.map((w) =>
+            w.kelime === item.kelime && w.baglam === item.baglam
               ? {
                   ...w,
                   ornek_cumle: data.ornek_cumle,
@@ -204,10 +393,22 @@ export default function ResultScreen({ route, navigation }: any) {
           )
         );
       } else {
-        Alert.alert('Bilgi', 'Örnek cümle üretilemedi. Ollama açık mı?');
+        showAlert({
+          title: 'Örnek Üretilemedi',
+          message: 'Bağlama özel örnek cümle şu an oluşturulamadı. Ollama servisinin açık olduğundan emin ol.',
+          variant: 'info',
+          confirmText: 'Tamam',
+          onConfirm: () => {},
+        });
       }
-    } catch (error) {
-      Alert.alert('Bağlantı Hatası', 'Sunucuya ulaşılamadı.');
+    } catch {
+      showAlert({
+        title: 'Bağlantı Hatası',
+        message: 'Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+        variant: 'danger',
+        confirmText: 'Tamam',
+        onConfirm: () => {},
+      });
     } finally {
       setLoadingExampleWord(null);
     }
@@ -259,7 +460,6 @@ export default function ResultScreen({ route, navigation }: any) {
         );
         setWords(newWordsOnly);
 
-        // Eksik bağlam çevirisi kaldıysa arka planda tek toplu istekle tamamla
         const missingSentences = Array.from(
           new Set(
             newWordsOnly
@@ -327,7 +527,7 @@ export default function ResultScreen({ route, navigation }: any) {
       } else {
         setErrorMessage(data.hata || 'Analiz sırasında bir hata oluştu.');
       }
-    } catch (error) {
+    } catch {
       setErrorMessage("Sunucuya bağlanılamadı. Django'nun açık olduğundan emin olun.");
     } finally {
       setIsLoading(false);
@@ -340,6 +540,7 @@ export default function ResultScreen({ route, navigation }: any) {
     setSavingWord(item.kelime);
     try {
       const token = await AsyncStorage.getItem('userToken');
+      const category = classifyResultItem(item);
       const response = await fetch(`${API_URL}/api/contextual-words/`, {
         method: 'POST',
         headers: {
@@ -348,6 +549,7 @@ export default function ResultScreen({ route, navigation }: any) {
         },
         body: JSON.stringify({
           word: item.kelime,
+          category,
           cefr_level: item.seviye || 'B2',
           translation: item.turkce_ceviri,
           definition: item.ingilizce_tanim,
@@ -364,17 +566,29 @@ export default function ResultScreen({ route, navigation }: any) {
         setSaved((current) => [...current, item.kelime]);
       } else {
         const errText = await response.text();
-        Alert.alert('Hata', `Kelime kaydedilemedi: ${response.status} ${errText}`);
+        showAlert({
+          title: 'Kayıt Eklenemedi',
+          message: `İfade kaydedilirken bir sorun oluştu (${response.status}): ${errText}`,
+          variant: 'danger',
+          confirmText: 'Tamam',
+          onConfirm: () => {},
+        });
       }
-    } catch (error) {
-      Alert.alert('Bağlantı Hatası', 'Sunucuya ulaşılamadı.');
+    } catch {
+      showAlert({
+        title: 'Bağlantı Hatası',
+        message: 'Sunucuya ulaşılamadı. Lütfen tekrar dene.',
+        variant: 'danger',
+        confirmText: 'Tamam',
+        onConfirm: () => {},
+      });
     } finally {
       setSavingWord(null);
     }
   };
 
-  const saveAll = async () => {
-    const unsavedWords = words.filter((item) => !saved.includes(item.kelime));
+  const saveBatch = async (targetList: WordItem[]) => {
+    const unsavedWords = targetList.filter((item) => !saved.includes(item.kelime));
     if (unsavedWords.length === 0) return;
 
     setIsSavingAll(true);
@@ -383,6 +597,7 @@ export default function ResultScreen({ route, navigation }: any) {
       const newlySaved: string[] = [];
 
       for (const item of unsavedWords) {
+        const category = classifyResultItem(item);
         const response = await fetch(`${API_URL}/api/contextual-words/`, {
           method: 'POST',
           headers: {
@@ -391,6 +606,7 @@ export default function ResultScreen({ route, navigation }: any) {
           },
           body: JSON.stringify({
             word: item.kelime,
+            category,
             cefr_level: item.seviye || 'B2',
             translation: item.turkce_ceviri,
             definition: item.ingilizce_tanim,
@@ -408,14 +624,30 @@ export default function ResultScreen({ route, navigation }: any) {
       }
 
       setSaved((current) => [...current, ...newlySaved]);
-    } catch (error) {
-      Alert.alert('Hata', 'Bazı kelimeler kaydedilemedi.');
+    } catch {
+      showAlert({
+        title: 'Kısmi Hata',
+        message: 'Bazı ifadeler kaydedilemedi. Kalanları tekrar deneyebilirsin.',
+        variant: 'danger',
+        confirmText: 'Tamam',
+        onConfirm: () => {},
+      });
     } finally {
       setIsSavingAll(false);
     }
   };
 
-  const allSaved = words.length > 0 && saved.length === words.length;
+  const activeCategoryMeta =
+    activeView !== 'hub'
+      ? CATEGORY_CONFIG.find((c) => c.key === activeView)
+      : null;
+
+  const activeCategoryItems =
+    activeView !== 'hub' ? categorized[activeView] : [];
+
+  const activeCategoryAllSaved =
+    activeCategoryItems.length > 0 &&
+    activeCategoryItems.every((item) => saved.includes(item.kelime));
 
   return (
     <ImageBackground source={bgSource} style={styles.backgroundImage}>
@@ -425,10 +657,18 @@ export default function ResultScreen({ route, navigation }: any) {
       >
         <SafeAreaView style={styles.container}>
           <View style={styles.header}>
-            <TouchableOpacity onPress={() => navigation.goBack()} style={styles.iconButton} activeOpacity={0.7}>
+            <TouchableOpacity
+              onPress={handleExitAttempt}
+              style={styles.iconButton}
+              activeOpacity={0.7}
+            >
               <Ionicons name="arrow-back" size={22} color="#C4B5FD" />
             </TouchableOpacity>
-            <Text style={styles.title}>Analiz Sonucu</Text>
+
+            <Text style={styles.title}>
+              {activeCategoryMeta ? activeCategoryMeta.title : 'Analiz Sonucu'}
+            </Text>
+
             <View style={styles.iconButtonPlaceholder} />
           </View>
 
@@ -439,7 +679,7 @@ export default function ResultScreen({ route, navigation }: any) {
               </View>
               <Text style={styles.stateTitle}>İçerik Analiz Ediliyor</Text>
               <Text style={styles.stateSubtitle}>
-                Metin taranıyor ve seviyenizin üzerindeki kelimeler belirleniyor...
+                Metin taranıyor; kelimeler, phrasal verb ve deyimler ayıklanıyor...
               </Text>
             </View>
           ) : errorMessage ? (
@@ -451,7 +691,8 @@ export default function ResultScreen({ route, navigation }: any) {
                 <Text style={styles.primaryButtonText}>Tekrar Dene</Text>
               </TouchableOpacity>
             </View>
-          ) : (
+          ) : activeView === 'hub' ? (
+            // 3 ALT ALTA BUTONLU ANA ANALİZ SONUCU EKRANI
             <>
               <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
                 <BlurView intensity={40} tint="dark" style={styles.successBanner}>
@@ -459,286 +700,458 @@ export default function ResultScreen({ route, navigation }: any) {
                     <Ionicons name="sparkles" size={22} color="#FEF08A" />
                   </View>
                   <View style={styles.successTextWrap}>
-                    <Text style={styles.successTitle}>{words.length} yeni kelime bulundu</Text>
+                    <Text style={styles.successTitle}>{words.length} yeni ifade bulundu</Text>
                     <Text style={styles.successSubtitle}>
                       {saved.length === 0
-                        ? 'Sözlüğüne eklemek istediklerini seç.'
-                        : `${saved.length} kelime sözlüğüne kaydedildi.`}
+                        ? 'Aşağıdaki kategorilere girip sözlüğüne eklemek istediklerini seç.'
+                        : `${saved.length} / ${words.length} ifade sözlüğüne kaydedildi.`}
                     </Text>
                   </View>
                 </BlurView>
 
-                {words.map((item, index) => {
-                  const cardKey = `${item.kelime}-${index}`;
-                  const isSaved = saved.includes(item.kelime);
-                  const isSavingThis = savingWord === item.kelime;
-                  const isLoadingExample = loadingExampleWord === item.kelime;
-                  const isTrExpanded = !!expandedExamples[cardKey];
-                  const isContextTrExpanded = !!expandedContexts[cardKey];
-                  const isContextTrLoading = loadingContextKey === cardKey;
+                {words.length === 0 ? (
+                  <View style={styles.emptyHubBox}>
+                    <Ionicons name="checkmark-done-circle-outline" size={52} color="#86EFAC" />
+                    <Text style={styles.stateTitle}>Tüm İfadeler Sözlüğünde!</Text>
+                    <Text style={styles.stateSubtitle}>
+                      Bu metinde seviyenin üzerinde olup sözlüğünde bulunmayan yeni bir ifade tespit edilmedi.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.categoryStack}>
+                    {CATEGORY_CONFIG.map((cat) => {
+                      const items = categorized[cat.key];
+                      const savedInCat = items.filter((w) => saved.includes(w.kelime)).length;
+                      const isDone = items.length > 0 && savedInCat === items.length;
 
-                  return (
-                    <BlurView key={cardKey} intensity={35} tint="dark" style={styles.wordCard}>
-                      <View style={styles.wordHeader}>
-                        <View style={styles.wordTitleRow}>
-                          <Text style={styles.wordTitle}>{item.kelime}</Text>
-                          <View style={styles.levelBadge}>
-                            <Text style={styles.levelBadgeText}>{item.seviye || 'B2'}</Text>
-                          </View>
-                          {item.tur ? (
-                            <View style={styles.posBadge}>
-                              <Text style={styles.posBadgeText}>{item.tur}</Text>
+                      return (
+                        <TouchableOpacity
+                          key={cat.key}
+                          activeOpacity={0.85}
+                          onPress={() => setActiveView(cat.key)}
+                        >
+                          <BlurView
+                            intensity={42}
+                            tint="dark"
+                            style={[styles.categoryButtonCard, { borderColor: cat.borderColor }]}
+                          >
+                            <View style={[styles.catIconWrap, { backgroundColor: cat.iconBg }]}>
+                              <Ionicons name={cat.icon} size={26} color={cat.accent} />
                             </View>
-                          ) : null}
-                        </View>
-                        <TouchableOpacity
-                          style={styles.audioButton}
-                          onPress={() => speakText(item.kelime, 'en-US', `main-${cardKey}`)}
-                          activeOpacity={0.7}
-                        >
-                          {playingAudioKey === `main-${cardKey}` ? (
-                            <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.75 }] }} />
-                          ) : (
-                            <Ionicons name="volume-high" size={18} color="#FEF08A" />
-                          )}
-                        </TouchableOpacity>
-                      </View>
 
-                      <View style={styles.phoneticRow}>
-                        <TouchableOpacity
-                          style={styles.accentButton}
-                          onPress={() => speakText(item.kelime, 'en-GB', `gb-${cardKey}`)}
-                          activeOpacity={0.7}
-                        >
-                          <Text style={styles.accentLabel}>UK</Text>
-                          {playingAudioKey === `gb-${cardKey}` ? (
-                            <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.7 }] }} />
-                          ) : (
-                            <Ionicons name="volume-medium" size={14} color="#FEF08A" />
-                          )}
-                        </TouchableOpacity>
-
-                        {item.fonetik ? (
-                          <Text style={styles.phoneticText}>{item.fonetik}</Text>
-                        ) : null}
-
-                        <TouchableOpacity
-                          style={styles.accentButton}
-                          onPress={() => speakText(item.kelime, 'en-US', `us-${cardKey}`)}
-                          activeOpacity={0.7}
-                        >
-                          <Text style={styles.accentLabel}>US</Text>
-                          {playingAudioKey === `us-${cardKey}` ? (
-                            <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.7 }] }} />
-                          ) : (
-                            <Ionicons name="volume-medium" size={14} color="#FEF08A" />
-                          )}
-                        </TouchableOpacity>
-                      </View>
-
-                      <Text style={styles.wordTranslation}>{item.turkce_ceviri}</Text>
-                      {item.ingilizce_tanim ? (
-                        <Text style={styles.wordDefinition}>{item.ingilizce_tanim}</Text>
-                      ) : null}
-
-                      <View style={styles.contextBox}>
-                        <View style={styles.boxHeaderRow}>
-                          <Text style={styles.contextLabel}>Bağlam</Text>
-                          <TouchableOpacity
-                            style={styles.sentenceSpeakBtn}
-                            onPress={() =>
-                              speakText(
-                                item.baglam,
-                                'en-US',
-                                `ctx-${cardKey}`,
-                                item.source_video_id,
-                                item.clip_start,
-                                item.clip_end
-                              )
-                            }
-                            activeOpacity={0.7}
-                          >
-                            {playingAudioKey === `ctx-${cardKey}` ? (
-                              <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.75 }] }} />
-                            ) : (
-                              <Ionicons name="volume-medium" size={16} color="#FEF08A" />
-                            )}
-                          </TouchableOpacity>
-                        </View>
-
-                        <View style={styles.clickableSentenceWrap}>
-                          {item.baglam.split(/\s+/).map((tok, tIdx) => (
-                            <TouchableOpacity
-                              key={`${cardKey}-ctx-${tIdx}-${tok}`}
-                              onPress={() => handleSentenceWordTap(tok, item.baglam)}
-                              activeOpacity={0.65}
-                            >
-                              <Text style={styles.contextText}>{tok} </Text>
-                            </TouchableOpacity>
-                          ))}
-                        </View>
-
-                        <View style={styles.translationToggleWrap}>
-                          <TouchableOpacity
-                            style={styles.translationToggleBtn}
-                            onPress={() => toggleContextTranslation(item, cardKey, index)}
-                            activeOpacity={0.75}
-                          >
-                            <Ionicons
-                              name={isContextTrExpanded ? 'eye-off-outline' : 'language-outline'}
-                              size={14}
-                              color="#C4B5FD"
-                            />
-                            <Text style={styles.translationToggleText}>
-                              {isContextTrExpanded ? 'Çeviriyi Gizle' : 'Türkçe Çeviriyi Göster'}
-                            </Text>
-                            <Ionicons
-                              name={isContextTrExpanded ? 'chevron-up' : 'chevron-down'}
-                              size={14}
-                              color="#C4B5FD"
-                            />
-                          </TouchableOpacity>
-
-                          {isContextTrExpanded ? (
-                            isContextTrLoading ? (
-                              <ActivityIndicator
-                                size="small"
-                                color="#FEF08A"
-                                style={{ marginTop: 8, alignSelf: 'flex-start' }}
-                              />
-                            ) : (
-                              <Text style={styles.contextTranslationText}>
-                                {item.baglam_ceviri || 'Çeviri bulunamadı.'}
+                            <View style={styles.catTextCol}>
+                              <View style={styles.catTitleRow}>
+                                <Text style={styles.catTitle}>{cat.title}</Text>
+                                {isDone && (
+                                  <Ionicons
+                                    name="checkmark-circle"
+                                    size={18}
+                                    color="#86EFAC"
+                                    style={{ marginLeft: 6 }}
+                                  />
+                                )}
+                              </View>
+                              <Text style={styles.catSubtitle}>{cat.subtitle}</Text>
+                              <Text style={[styles.catProgressText, { color: cat.accent }]}>
+                                {items.length === 0
+                                  ? 'Bu metinde tespit edilmedi'
+                                  : `${items.length} yeni • ${savedInCat} eklendi`}
                               </Text>
-                            )
-                          ) : null}
-                        </View>
-                      </View>
+                            </View>
 
-                      {item.ornek_cumle ? (
-                        <View style={styles.exampleBox}>
-                          <View style={styles.boxHeaderRow}>
-                            <View style={styles.exampleHeader}>
-                              <Ionicons name="sparkles-outline" size={13} color="#A78BFA" />
-                              <Text style={styles.exampleLabel}>Bağlama Özel Örnek</Text>
+                            <View style={styles.catRightCol}>
+                              <View style={[styles.catCountPill, { borderColor: cat.borderColor }]}>
+                                <Text style={[styles.catCountText, { color: cat.accent }]}>
+                                  {items.length}
+                                </Text>
+                              </View>
+                              <Ionicons name="chevron-forward" size={20} color="#C4B5FD" />
+                            </View>
+                          </BlurView>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+              </ScrollView>
+
+              {words.length > 0 && (
+                <View style={styles.footer}>
+                  <TouchableOpacity
+                    style={styles.primaryButton}
+                    onPress={allSaved ? () => navigation.goBack() : () => saveBatch(words)}
+                    disabled={isSavingAll}
+                    activeOpacity={0.85}
+                  >
+                    {isSavingAll ? (
+                      <ActivityIndicator size="small" color="#1E1B4B" />
+                    ) : (
+                      <>
+                        <Ionicons
+                          name={allSaved ? 'checkmark-done' : 'library-outline'}
+                          size={20}
+                          color="#1E1B4B"
+                          style={{ marginRight: 8 }}
+                        />
+                        <Text style={styles.primaryButtonText}>
+                          {allSaved ? 'Tamamlandı • Ana Sayfaya Dön' : 'Tüm Kategorileri Ekle'}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              )}
+            </>
+          ) : (
+            // SEÇİLEN KATEGORİNİN DETAY LİSTESİ (KELİMELER / PHRASAL VERBS / DEYİMLER)
+            <>
+              {activeCategoryItems.length === 0 ? (
+                <View style={styles.centerState}>
+                  <Ionicons
+                    name={activeCategoryMeta?.icon || 'book-outline'}
+                    size={52}
+                    color={activeCategoryMeta?.accent || '#C4B5FD'}
+                  />
+                  <Text style={styles.stateTitle}>Bu Kategoride Kayıt Yok</Text>
+                  <Text style={styles.stateSubtitle}>
+                    Bu metinde yeni {activeCategoryMeta?.title.toLowerCase()} tespit edilmedi. Diğer kategorilere göz atabilirsin.
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.retryButton}
+                    onPress={() => setActiveView('hub')}
+                  >
+                    <Text style={styles.primaryButtonText}>Kategorilere Dön</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <>
+                  <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+                    <BlurView intensity={40} tint="dark" style={styles.successBanner}>
+                      <View
+                        style={[
+                          styles.successIcon,
+                          { backgroundColor: activeCategoryMeta?.iconBg || 'rgba(254, 240, 138, 0.12)' },
+                        ]}
+                      >
+                        <Ionicons
+                          name={activeCategoryMeta?.icon || 'sparkles'}
+                          size={22}
+                          color={activeCategoryMeta?.accent || '#FEF08A'}
+                        />
+                      </View>
+                      <View style={styles.successTextWrap}>
+                        <Text style={styles.successTitle}>
+                          {activeCategoryItems.length} {activeCategoryMeta?.title}
+                        </Text>
+                        <Text style={styles.successSubtitle}>
+                          Sözlüğüne eklemek istediklerini seç, sonra geri dönüp diğer kategorilere geç.
+                        </Text>
+                      </View>
+                    </BlurView>
+
+                    {activeCategoryItems.map((item, index) => {
+                      const cardKey = `${activeView}-${item.kelime}-${index}`;
+                      const isSaved = saved.includes(item.kelime);
+                      const isSavingThis = savingWord === item.kelime;
+                      const isLoadingExample = loadingExampleWord === item.kelime;
+                      const isTrExpanded = !!expandedExamples[cardKey];
+                      const isContextTrExpanded = !!expandedContexts[cardKey];
+                      const isContextTrLoading = loadingContextKey === cardKey;
+
+                      return (
+                        <BlurView key={cardKey} intensity={35} tint="dark" style={styles.wordCard}>
+                          <View style={styles.wordHeader}>
+                            <View style={styles.wordTitleRow}>
+                              <Text style={styles.wordTitle}>{item.kelime}</Text>
+                              <View style={styles.levelBadge}>
+                                <Text style={styles.levelBadgeText}>{item.seviye || 'B2'}</Text>
+                              </View>
+                              {item.tur ? (
+                                <View style={styles.posBadge}>
+                                  <Text style={styles.posBadgeText}>{item.tur}</Text>
+                                </View>
+                              ) : null}
                             </View>
                             <TouchableOpacity
-                              style={styles.sentenceSpeakBtn}
-                              onPress={() => speakText(item.ornek_cumle!, 'en-US', `ex-${cardKey}`)}
+                              style={styles.audioButton}
+                              onPress={() => speakText(item.kelime, 'en-US', `main-${cardKey}`)}
                               activeOpacity={0.7}
                             >
-                              {playingAudioKey === `ex-${cardKey}` ? (
-                                <ActivityIndicator size="small" color="#C4B5FD" style={{ transform: [{ scale: 0.75 }] }} />
+                              {playingAudioKey === `main-${cardKey}` ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color="#FEF08A"
+                                  style={{ transform: [{ scale: 0.75 }] }}
+                                />
                               ) : (
-                                <Ionicons name="volume-medium" size={16} color="#C4B5FD" />
+                                <Ionicons name="volume-high" size={18} color="#FEF08A" />
                               )}
                             </TouchableOpacity>
                           </View>
 
-                          <View style={styles.clickableSentenceWrap}>
-                            {item.ornek_cumle.split(/\s+/).map((tok, eIdx) => (
-                              <TouchableOpacity
-                                key={`${cardKey}-ex-${eIdx}-${tok}`}
-                                onPress={() => handleSentenceWordTap(tok, item.ornek_cumle!)}
-                                activeOpacity={0.65}
-                              >
-                                <Text style={styles.exampleText}>{tok} </Text>
-                              </TouchableOpacity>
-                            ))}
+                          <View style={styles.phoneticRow}>
+                            <TouchableOpacity
+                              style={styles.accentButton}
+                              onPress={() => speakText(item.kelime, 'en-GB', `gb-${cardKey}`)}
+                              activeOpacity={0.7}
+                            >
+                              <Text style={styles.accentLabel}>UK</Text>
+                              {playingAudioKey === `gb-${cardKey}` ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color="#FEF08A"
+                                  style={{ transform: [{ scale: 0.7 }] }}
+                                />
+                              ) : (
+                                <Ionicons name="volume-medium" size={14} color="#FEF08A" />
+                              )}
+                            </TouchableOpacity>
+
+                            {item.fonetik ? (
+                              <Text style={styles.phoneticText}>{item.fonetik}</Text>
+                            ) : null}
+
+                            <TouchableOpacity
+                              style={styles.accentButton}
+                              onPress={() => speakText(item.kelime, 'en-US', `us-${cardKey}`)}
+                              activeOpacity={0.7}
+                            >
+                              <Text style={styles.accentLabel}>US</Text>
+                              {playingAudioKey === `us-${cardKey}` ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color="#FEF08A"
+                                  style={{ transform: [{ scale: 0.7 }] }}
+                                />
+                              ) : (
+                                <Ionicons name="volume-medium" size={14} color="#FEF08A" />
+                              )}
+                            </TouchableOpacity>
                           </View>
 
-                          {item.ornek_ceviri ? (
+                          <Text style={styles.wordTranslation}>{item.turkce_ceviri}</Text>
+                          {item.ingilizce_tanim ? (
+                            <Text style={styles.wordDefinition}>{item.ingilizce_tanim}</Text>
+                          ) : null}
+
+                          <View style={styles.contextBox}>
+                            <View style={styles.boxHeaderRow}>
+                              <Text style={styles.contextLabel}>Bağlam</Text>
+                              <TouchableOpacity
+                                style={styles.sentenceSpeakBtn}
+                                onPress={() =>
+                                  speakText(
+                                    item.baglam,
+                                    'en-US',
+                                    `ctx-${cardKey}`,
+                                    item.source_video_id,
+                                    item.clip_start,
+                                    item.clip_end
+                                  )
+                                }
+                                activeOpacity={0.7}
+                              >
+                                {playingAudioKey === `ctx-${cardKey}` ? (
+                                  <ActivityIndicator
+                                    size="small"
+                                    color="#FEF08A"
+                                    style={{ transform: [{ scale: 0.75 }] }}
+                                  />
+                                ) : (
+                                  <Ionicons name="volume-medium" size={16} color="#FEF08A" />
+                                )}
+                              </TouchableOpacity>
+                            </View>
+
+                            <View style={styles.clickableSentenceWrap}>
+                              {item.baglam.split(/\s+/).map((tok, tIdx) => (
+                                <TouchableOpacity
+                                  key={`${cardKey}-ctx-${tIdx}-${tok}`}
+                                  onPress={() => handleSentenceWordTap(tok, item.baglam)}
+                                  activeOpacity={0.65}
+                                >
+                                  <Text style={styles.contextText}>{tok} </Text>
+                                </TouchableOpacity>
+                              ))}
+                            </View>
+
                             <View style={styles.translationToggleWrap}>
                               <TouchableOpacity
                                 style={styles.translationToggleBtn}
-                                onPress={() => toggleExampleTranslation(cardKey)}
+                                onPress={() => toggleContextTranslation(item, cardKey)}
                                 activeOpacity={0.75}
                               >
                                 <Ionicons
-                                  name={isTrExpanded ? 'eye-off-outline' : 'language-outline'}
+                                  name={isContextTrExpanded ? 'eye-off-outline' : 'language-outline'}
                                   size={14}
                                   color="#C4B5FD"
                                 />
                                 <Text style={styles.translationToggleText}>
-                                  {isTrExpanded ? 'Çeviriyi Gizle' : 'Türkçe Çeviriyi Göster'}
+                                  {isContextTrExpanded ? 'Çeviriyi Gizle' : 'Türkçe Çeviriyi Göster'}
                                 </Text>
                                 <Ionicons
-                                  name={isTrExpanded ? 'chevron-up' : 'chevron-down'}
+                                  name={isContextTrExpanded ? 'chevron-up' : 'chevron-down'}
                                   size={14}
                                   color="#C4B5FD"
                                 />
                               </TouchableOpacity>
 
-                              {isTrExpanded ? (
-                                <Text style={styles.exampleTranslation}>{item.ornek_ceviri}</Text>
+                              {isContextTrExpanded ? (
+                                isContextTrLoading ? (
+                                  <ActivityIndicator
+                                    size="small"
+                                    color="#FEF08A"
+                                    style={{ marginTop: 8, alignSelf: 'flex-start' }}
+                                  />
+                                ) : (
+                                  <Text style={styles.contextTranslationText}>
+                                    {item.baglam_ceviri || 'Çeviri bulunamadı.'}
+                                  </Text>
+                                )
                               ) : null}
                             </View>
-                          ) : null}
-                        </View>
-                      ) : (
-                        <TouchableOpacity
-                          style={styles.generateExampleBtn}
-                          onPress={() => generateExampleForWord(item, index)}
-                          disabled={isLoadingExample}
-                          activeOpacity={0.75}
-                        >
-                          {isLoadingExample ? (
-                            <ActivityIndicator size="small" color="#DDD6FE" />
+                          </View>
+
+                          {item.ornek_cumle ? (
+                            <View style={styles.exampleBox}>
+                              <View style={styles.boxHeaderRow}>
+                                <View style={styles.exampleHeader}>
+                                  <Ionicons name="sparkles-outline" size={13} color="#A78BFA" />
+                                  <Text style={styles.exampleLabel}>Bağlama Özel Örnek</Text>
+                                </View>
+                                <TouchableOpacity
+                                  style={styles.sentenceSpeakBtn}
+                                  onPress={() => speakText(item.ornek_cumle!, 'en-US', `ex-${cardKey}`)}
+                                  activeOpacity={0.7}
+                                >
+                                  {playingAudioKey === `ex-${cardKey}` ? (
+                                    <ActivityIndicator
+                                      size="small"
+                                      color="#C4B5FD"
+                                      style={{ transform: [{ scale: 0.75 }] }}
+                                    />
+                                  ) : (
+                                    <Ionicons name="volume-medium" size={16} color="#C4B5FD" />
+                                  )}
+                                </TouchableOpacity>
+                              </View>
+
+                              <View style={styles.clickableSentenceWrap}>
+                                {item.ornek_cumle.split(/\s+/).map((tok, eIdx) => (
+                                  <TouchableOpacity
+                                    key={`${cardKey}-ex-${eIdx}-${tok}`}
+                                    onPress={() => handleSentenceWordTap(tok, item.ornek_cumle!)}
+                                    activeOpacity={0.65}
+                                  >
+                                    <Text style={styles.exampleText}>{tok} </Text>
+                                  </TouchableOpacity>
+                                ))}
+                              </View>
+
+                              {item.ornek_ceviri ? (
+                                <View style={styles.translationToggleWrap}>
+                                  <TouchableOpacity
+                                    style={styles.translationToggleBtn}
+                                    onPress={() => toggleExampleTranslation(cardKey)}
+                                    activeOpacity={0.75}
+                                  >
+                                    <Ionicons
+                                      name={isTrExpanded ? 'eye-off-outline' : 'language-outline'}
+                                      size={14}
+                                      color="#C4B5FD"
+                                    />
+                                    <Text style={styles.translationToggleText}>
+                                      {isTrExpanded ? 'Çeviriyi Gizle' : 'Türkçe Çeviriyi Göster'}
+                                    </Text>
+                                    <Ionicons
+                                      name={isTrExpanded ? 'chevron-up' : 'chevron-down'}
+                                      size={14}
+                                      color="#C4B5FD"
+                                    />
+                                  </TouchableOpacity>
+
+                                  {isTrExpanded ? (
+                                    <Text style={styles.exampleTranslation}>{item.ornek_ceviri}</Text>
+                                  ) : null}
+                                </View>
+                              ) : null}
+                            </View>
                           ) : (
-                            <>
-                              <Ionicons name="sparkles-outline" size={15} color="#DDD6FE" />
-                              <Text style={styles.generateExampleText}>Bağlama Özel Örnek Üret</Text>
-                            </>
+                            <TouchableOpacity
+                              style={styles.generateExampleBtn}
+                              onPress={() => generateExampleForWord(item)}
+                              disabled={isLoadingExample}
+                              activeOpacity={0.75}
+                            >
+                              {isLoadingExample ? (
+                                <ActivityIndicator size="small" color="#DDD6FE" />
+                              ) : (
+                                <>
+                                  <Ionicons name="sparkles-outline" size={15} color="#DDD6FE" />
+                                  <Text style={styles.generateExampleText}>Bağlama Özel Örnek Üret</Text>
+                                </>
+                              )}
+                            </TouchableOpacity>
                           )}
-                        </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={[styles.addButton, isSaved && styles.addButtonSaved]}
+                            onPress={() => saveWordToBackend(item)}
+                            disabled={isSaved || isSavingThis}
+                            activeOpacity={0.8}
+                          >
+                            {isSavingThis ? (
+                              <ActivityIndicator size="small" color="#1E1B4B" />
+                            ) : (
+                              <>
+                                <Ionicons
+                                  name={isSaved ? 'checkmark-circle' : 'add-circle-outline'}
+                                  size={20}
+                                  color="#1E1B4B"
+                                />
+                                <Text style={styles.addButtonText}>
+                                  {isSaved ? 'Sözlüğe Eklendi' : 'Sözlüğüme Ekle'}
+                                </Text>
+                              </>
+                            )}
+                          </TouchableOpacity>
+                        </BlurView>
+                      );
+                    })}
+                  </ScrollView>
+
+                  <View style={styles.footer}>
+                    <TouchableOpacity
+                      style={styles.primaryButton}
+                      onPress={
+                        activeCategoryAllSaved
+                          ? () => setActiveView('hub')
+                          : () => saveBatch(activeCategoryItems)
+                      }
+                      disabled={isSavingAll}
+                      activeOpacity={0.85}
+                    >
+                      {isSavingAll ? (
+                        <ActivityIndicator size="small" color="#1E1B4B" />
+                      ) : (
+                        <>
+                          <Ionicons
+                            name={activeCategoryAllSaved ? 'arrow-back' : 'library-outline'}
+                            size={20}
+                            color="#1E1B4B"
+                            style={{ marginRight: 8 }}
+                          />
+                          <Text style={styles.primaryButtonText}>
+                            {activeCategoryAllSaved
+                              ? 'Kategorilere Dön'
+                              : `Tüm ${activeCategoryMeta?.title} Ekle`}
+                          </Text>
+                        </>
                       )}
-
-                      <TouchableOpacity
-                        style={[styles.addButton, isSaved && styles.addButtonSaved]}
-                        onPress={() => saveWordToBackend(item)}
-                        disabled={isSaved || isSavingThis}
-                        activeOpacity={0.8}
-                      >
-                        {isSavingThis ? (
-                          <ActivityIndicator size="small" color="#1E1B4B" />
-                        ) : (
-                          <>
-                            <Ionicons
-                              name={isSaved ? 'checkmark-circle' : 'add-circle-outline'}
-                              size={20}
-                              color="#1E1B4B"
-                            />
-                            <Text style={styles.addButtonText}>{isSaved ? 'Sözlüğe Eklendi' : 'Sözlüğüme Ekle'}</Text>
-                          </>
-                        )}
-                      </TouchableOpacity>
-                    </BlurView>
-                  );
-                })}
-              </ScrollView>
-
-              <View style={styles.footer}>
-                <TouchableOpacity
-                  style={styles.primaryButton}
-                  onPress={allSaved ? () => navigation.goBack() : saveAll}
-                  disabled={isSavingAll}
-                  activeOpacity={0.85}
-                >
-                  {isSavingAll ? (
-                    <ActivityIndicator size="small" color="#1E1B4B" />
-                  ) : (
-                    <>
-                      <Ionicons
-                        name={allSaved ? 'arrow-back' : 'library-outline'}
-                        size={20}
-                        color="#1E1B4B"
-                        style={{ marginRight: 8 }}
-                      />
-                      <Text style={styles.primaryButtonText}>{allSaved ? 'Ana Sayfaya Dön' : 'Tümünü Ekle'}</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-              </View>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
             </>
           )}
 
@@ -747,6 +1160,19 @@ export default function ResultScreen({ route, navigation }: any) {
             word={lookupTarget?.word || ''}
             contextSentence={lookupTarget?.contextSentence || ''}
             onClose={() => setLookupTarget(null)}
+          />
+
+          <LexifyAlertModal
+            visible={alertState.visible}
+            title={alertState.title}
+            message={alertState.message}
+            variant={alertState.variant}
+            icon={alertState.icon}
+            confirmText={alertState.confirmText}
+            cancelText={alertState.cancelText}
+            confirmDestructive={alertState.confirmDestructive}
+            onConfirm={alertState.onConfirm}
+            onCancel={alertState.onCancel}
           />
         </SafeAreaView>
       </LinearGradient>
@@ -785,7 +1211,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 20,
   },
-  stateTitle: { fontSize: 20, fontWeight: 'bold', color: '#FDF4FF', marginTop: 12, marginBottom: 8 },
+  stateTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#FDF4FF',
+    marginTop: 12,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
   stateSubtitle: { fontSize: 14, color: '#C4B5FD', textAlign: 'center', lineHeight: 21 },
   retryButton: {
     marginTop: 24,
@@ -814,7 +1247,80 @@ const styles = StyleSheet.create({
   },
   successTextWrap: { flex: 1 },
   successTitle: { color: '#FDF4FF', fontSize: 16, fontWeight: 'bold' },
-  successSubtitle: { color: '#C4B5FD', fontSize: 13, marginTop: 4 },
+  successSubtitle: { color: '#C4B5FD', fontSize: 13, marginTop: 4, lineHeight: 18 },
+
+  // 3 ALT ALTA KATEGORİ BUTONU STİLLERİ
+  emptyHubBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+    paddingHorizontal: 20,
+  },
+  categoryStack: {
+    gap: 14,
+    marginTop: 4,
+  },
+  categoryButtonCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(30, 15, 50, 0.52)',
+    padding: 18,
+    borderRadius: 22,
+    borderWidth: 1.3,
+    overflow: 'hidden',
+  },
+  catIconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+  },
+  catTextCol: {
+    flex: 1,
+    paddingRight: 8,
+  },
+  catTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  catTitle: {
+    color: '#FDF4FF',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  catSubtitle: {
+    color: '#C4B5FD',
+    fontSize: 12,
+    marginTop: 3,
+    lineHeight: 17,
+  },
+  catProgressText: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 6,
+  },
+  catRightCol: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  catCountPill: {
+    minWidth: 34,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catCountText: {
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+
   wordCard: {
     backgroundColor: 'rgba(30, 15, 50, 0.4)',
     padding: 18,

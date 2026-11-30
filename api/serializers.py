@@ -85,6 +85,7 @@ class ContextualWordSerializer(serializers.ModelSerializer):
             'user',
             'media_source',
             'word',
+            'category',
             'cefr_level',
             'translation',
             'definition',

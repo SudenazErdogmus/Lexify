@@ -24,9 +24,20 @@ const API_URL = 'http://192.168.1.107:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 const LEVELS = ['Tümü', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
+type EntryCategory = 'word' | 'phrasal_verb' | 'idiom';
+type ActiveView = 'hub' | EntryCategory;
+
+const PHRASAL_PARTICLES = new Set([
+  'up', 'down', 'in', 'out', 'on', 'off', 'away', 'back', 'over',
+  'through', 'around', 'about', 'into', 'onto', 'after', 'for',
+  'with', 'by', 'across', 'along', 'apart', 'aside', 'forward',
+  'together', 'under', 'without',
+]);
+
 interface SavedWord {
   id: number;
   word: string;
+  category?: string;
   cefr_level?: string;
   translation: string;
   definition: string;
@@ -39,8 +50,56 @@ interface SavedWord {
   created_at?: string;
 }
 
+function classifyEntry(item: SavedWord): EntryCategory {
+  const rawCat = (item.category || '').trim().toLowerCase();
+  if (rawCat === 'phrasal_verb' || rawCat === 'phrasal verb' || rawCat === 'phrasal') {
+    return 'phrasal_verb';
+  }
+  if (rawCat === 'idiom' || rawCat === 'deyim' || rawCat === 'idioms') {
+    return 'idiom';
+  }
+  if (rawCat === 'word' || rawCat === 'kelime') {
+    return 'word';
+  }
+
+  const tokens = (item.word || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1) return 'word';
+  if (tokens.length >= 2 && tokens.length <= 3 && PHRASAL_PARTICLES.has(tokens[1])) {
+    return 'phrasal_verb';
+  }
+  return 'idiom';
+}
+
+const VIEW_META: Record<
+  EntryCategory,
+  { title: string; emptyTitle: string; emptySub: string; badge: string; accent: string }
+> = {
+  word: {
+    title: 'Kelimeler',
+    emptyTitle: 'Henüz Kayıtlı Kelime Yok',
+    emptySub: 'Metin analiz edip eklediğin tekil kelimeler burada seviyesine ve A-Z sırasına göre listelenir.',
+    badge: 'Kelime',
+    accent: '#FEF08A',
+  },
+  phrasal_verb: {
+    title: 'Phrasal Verbs',
+    emptyTitle: 'Henüz Phrasal Verb Yok',
+    emptySub: 'Metinlerden yakalanan veya eklediğin phrasal verb ifadeleri (ör. give up, look after) burada birikir.',
+    badge: 'Phrasal Verb',
+    accent: '#2DD4BF',
+  },
+  idiom: {
+    title: 'Deyimler',
+    emptyTitle: 'Henüz Kayıtlı Deyim Yok',
+    emptySub: 'Metinlerde karşılaştığın İngilizce deyimler (idioms) burada anlamları ve bağlamlarıyla listelenir.',
+    badge: 'Deyim',
+    accent: '#F472B6',
+  },
+};
+
 export default function DictionaryScreen({ navigation }: any) {
   const [words, setWords] = useState<SavedWord[]>([]);
+  const [activeView, setActiveView] = useState<ActiveView>('hub');
   const [selectedLevel, setSelectedLevel] = useState<string>('Tümü');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -83,7 +142,12 @@ export default function DictionaryScreen({ navigation }: any) {
 
   const enrichWordMetadata = async (wordList: SavedWord[]) => {
     const uniqueWords = Array.from(
-      new Set(wordList.map((w) => w.word.trim().toLowerCase()).filter(Boolean))
+      new Set(
+        wordList
+          .filter((w) => classifyEntry(w) === 'word')
+          .map((w) => w.word.trim().toLowerCase())
+          .filter(Boolean)
+      )
     ).slice(0, 25);
 
     const token = await AsyncStorage.getItem('userToken');
@@ -204,17 +268,17 @@ export default function DictionaryScreen({ navigation }: any) {
       if (response.ok) {
         setWords((prev) => prev.filter((item) => item.id !== id));
       } else {
-        Alert.alert('Hata', 'Kelime silinemedi.');
+        Alert.alert('Hata', 'Kayıt silinemedi.');
       }
     } catch {
-      Alert.alert('Hata', 'Kelime silinemedi.');
+      Alert.alert('Hata', 'Kayıt silinemedi.');
     }
   };
 
   const confirmDeleteWord = (item: SavedWord) => {
     Alert.alert(
-      'Kelimeyi Sil',
-      `"${item.word}" kelimesi sözlüğünden ve Notion'dan kalıcı olarak silinecek. Emin misin?`,
+      'Kaydı Sil',
+      `"${item.word}" sözlüğünden ve Notion'dan kalıcı olarak silinecek. Emin misin?`,
       [
         { text: 'Vazgeç', style: 'cancel' },
         {
@@ -226,11 +290,44 @@ export default function DictionaryScreen({ navigation }: any) {
     );
   };
 
+  const counts = useMemo(() => {
+    let wordCount = 0;
+    let phrasalCount = 0;
+    let idiomCount = 0;
+    const today = new Date();
+    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+      today.getDate()
+    ).padStart(2, '0')}`;
+    let todayCount = 0;
+
+    for (const item of words) {
+      const cat = classifyEntry(item);
+      if (cat === 'word') wordCount++;
+      else if (cat === 'phrasal_verb') phrasalCount++;
+      else idiomCount++;
+
+      if (item.created_at) {
+        const d = new Date(item.created_at);
+        const key = Number.isNaN(d.getTime())
+          ? item.created_at.slice(0, 10)
+          : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+              d.getDate()
+            ).padStart(2, '0')}`;
+        if (key === todayKey) todayCount++;
+      }
+    }
+
+    return { wordCount, phrasalCount, idiomCount, todayCount };
+  }, [words]);
+
   const groupedWords = useMemo(() => {
+    if (activeView === 'hub') return [];
+
+    const byCategory = words.filter((item) => classifyEntry(item) === activeView);
     const filtered =
       selectedLevel === 'Tümü'
-        ? words
-        : words.filter((item) => (item.cefr_level || 'B2').toUpperCase() === selectedLevel);
+        ? byCategory
+        : byCategory.filter((item) => (item.cefr_level || 'B2').toUpperCase() === selectedLevel);
 
     const sorted = [...filtered].sort((a, b) =>
       a.word.toLowerCase().localeCompare(b.word.toLowerCase(), 'en')
@@ -247,7 +344,151 @@ export default function DictionaryScreen({ navigation }: any) {
       }
     }
     return groups;
-  }, [words, selectedLevel]);
+  }, [words, activeView, selectedLevel]);
+
+  // 4 KARTLI ANA SÖZLÜĞÜM MENÜSÜ
+  if (activeView === 'hub') {
+    return (
+      <ImageBackground source={bgSource} style={styles.backgroundImage}>
+        <LinearGradient
+          colors={['rgba(26, 11, 46, 0.6)', 'rgba(26, 11, 46, 0.9)', 'rgba(26, 11, 46, 1)']}
+          style={styles.overlay}
+        >
+          <SafeAreaView style={styles.container}>
+            <View style={styles.header}>
+              <TouchableOpacity
+                onPress={() => navigation.navigate('Home')}
+                style={styles.iconButton}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="arrow-back" size={22} color="#C4B5FD" />
+              </TouchableOpacity>
+
+              <Text style={styles.title}>Sözlüğüm</Text>
+
+              <View style={styles.totalBadge}>
+                <Text style={styles.totalBadgeText}>{words.length}</Text>
+              </View>
+            </View>
+
+            {isLoading ? (
+              <View style={styles.centerState}>
+                <ActivityIndicator size="large" color="#FEF08A" />
+                <Text style={styles.stateSubtitle}>Sözlüğün hazırlanıyor...</Text>
+              </View>
+            ) : (
+              <ScrollView
+                contentContainerStyle={styles.hubScroll}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={() => {
+                      setRefreshing(true);
+                      fetchWords();
+                    }}
+                    tintColor="#FEF08A"
+                  />
+                }
+              >
+                <Text style={styles.hubIntro}>
+                  Öğrendiğin ifadeleri kategorilerine göre incele veya son 7 günün kayıtlarına göz at.
+                </Text>
+
+                <View style={styles.hubGrid}>
+                  <TouchableOpacity
+                    style={styles.hubCardWrap}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      setSelectedLevel('Tümü');
+                      setActiveView('word');
+                    }}
+                  >
+                    <BlurView intensity={40} tint="dark" style={[styles.hubCard, styles.hubCardYellow]}>
+                      <View style={[styles.hubIconCircle, { backgroundColor: 'rgba(254, 240, 138, 0.16)' }]}>
+                        <Ionicons name="book-outline" size={26} color="#FEF08A" />
+                      </View>
+                      <Text style={styles.hubCardTitle}>Kelimeler</Text>
+                      <Text style={styles.hubCardDesc}>CEFR seviyeli tekil kelimeler</Text>
+                      <View style={styles.hubCountRow}>
+                        <Text style={[styles.hubCountNum, { color: '#FEF08A' }]}>{counts.wordCount}</Text>
+                        <Ionicons name="chevron-forward" size={16} color="#FEF08A" />
+                      </View>
+                    </BlurView>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.hubCardWrap}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      setSelectedLevel('Tümü');
+                      setActiveView('phrasal_verb');
+                    }}
+                  >
+                    <BlurView intensity={40} tint="dark" style={[styles.hubCard, styles.hubCardTeal]}>
+                      <View style={[styles.hubIconCircle, { backgroundColor: 'rgba(45, 212, 191, 0.16)' }]}>
+                        <Ionicons name="git-merge-outline" size={26} color="#2DD4BF" />
+                      </View>
+                      <Text style={styles.hubCardTitle}>Phrasal Verbs</Text>
+                      <Text style={styles.hubCardDesc}>Fiil + edat birleşimleri</Text>
+                      <View style={styles.hubCountRow}>
+                        <Text style={[styles.hubCountNum, { color: '#2DD4BF' }]}>{counts.phrasalCount}</Text>
+                        <Ionicons name="chevron-forward" size={16} color="#2DD4BF" />
+                      </View>
+                    </BlurView>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.hubCardWrap}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      setSelectedLevel('Tümü');
+                      setActiveView('idiom');
+                    }}
+                  >
+                    <BlurView intensity={40} tint="dark" style={[styles.hubCard, styles.hubCardPink]}>
+                      <View style={[styles.hubIconCircle, { backgroundColor: 'rgba(244, 114, 182, 0.16)' }]}>
+                        <Ionicons name="sparkles-outline" size={26} color="#F472B6" />
+                      </View>
+                      <Text style={styles.hubCardTitle}>Deyimler</Text>
+                      <Text style={styles.hubCardDesc}>Günlük İngilizce kalıplar</Text>
+                      <View style={styles.hubCountRow}>
+                        <Text style={[styles.hubCountNum, { color: '#F472B6' }]}>{counts.idiomCount}</Text>
+                        <Ionicons name="chevron-forward" size={16} color="#F472B6" />
+                      </View>
+                    </BlurView>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.hubCardWrap}
+                    activeOpacity={0.85}
+                    onPress={() => navigation.navigate('DailyRecords')}
+                  >
+                    <BlurView intensity={40} tint="dark" style={[styles.hubCard, styles.hubCardPurple]}>
+                      <View style={[styles.hubIconCircle, { backgroundColor: 'rgba(196, 181, 253, 0.18)' }]}>
+                        <Ionicons name="calendar-outline" size={26} color="#C4B5FD" />
+                      </View>
+                      <Text style={styles.hubCardTitle}>Günlük Kayıtlar</Text>
+                      <Text style={styles.hubCardDesc}>Son 7 günün özet akışı</Text>
+                      <View style={styles.hubCountRow}>
+                        <Text style={[styles.hubCountNum, { color: '#C4B5FD' }]}>
+                          Bugün {counts.todayCount}
+                        </Text>
+                        <Ionicons name="chevron-forward" size={16} color="#C4B5FD" />
+                      </View>
+                    </BlurView>
+                  </TouchableOpacity>
+                </View>
+              </ScrollView>
+            )}
+          </SafeAreaView>
+        </LinearGradient>
+      </ImageBackground>
+    );
+  }
+
+  // SEÇİLEN KATEGORİ LİSTESİ (KELİMELER / PHRASAL VERBS / DEYİMLER)
+  const meta = VIEW_META[activeView];
 
   return (
     <ImageBackground source={bgSource} style={styles.backgroundImage}>
@@ -258,14 +499,17 @@ export default function DictionaryScreen({ navigation }: any) {
         <SafeAreaView style={styles.container}>
           <View style={styles.header}>
             <TouchableOpacity
-              onPress={() => navigation.navigate('Home')}
+              onPress={() => {
+                stopNaturalAudio();
+                setActiveView('hub');
+              }}
               style={styles.iconButton}
               activeOpacity={0.7}
             >
               <Ionicons name="arrow-back" size={22} color="#C4B5FD" />
             </TouchableOpacity>
 
-            <Text style={styles.title}>Sözlüğüm</Text>
+            <Text style={styles.title}>{meta.title}</Text>
 
             <TouchableOpacity
               onPress={() => navigation.navigate('DailyRecords')}
@@ -273,7 +517,7 @@ export default function DictionaryScreen({ navigation }: any) {
               activeOpacity={0.8}
             >
               <Ionicons name="calendar-outline" size={15} color="#FEF08A" />
-              <Text style={styles.dailyRecordsText}>Günlük Kayıtlar</Text>
+              <Text style={styles.dailyRecordsText}>Günlük</Text>
             </TouchableOpacity>
           </View>
 
@@ -304,19 +548,17 @@ export default function DictionaryScreen({ navigation }: any) {
           {isLoading ? (
             <View style={styles.centerState}>
               <ActivityIndicator size="large" color="#FEF08A" />
-              <Text style={styles.stateSubtitle}>Kelimelerin yükleniyor...</Text>
+              <Text style={styles.stateSubtitle}>Kayıtlar yükleniyor...</Text>
             </View>
           ) : groupedWords.length === 0 ? (
             <View style={styles.centerState}>
               <Ionicons name="book-outline" size={52} color="#C4B5FD" />
               <Text style={styles.stateTitle}>
                 {selectedLevel === 'Tümü'
-                  ? 'Sözlüğün Henüz Boş'
-                  : `${selectedLevel} Seviyesinde Kelime Yok`}
+                  ? meta.emptyTitle
+                  : `${selectedLevel} Seviyesinde Kayıt Yok`}
               </Text>
-              <Text style={styles.stateSubtitle}>
-                Metin analiz edip eklediğin kelimeler burada seviyesine ve A-Z sırasına göre listelenir.
-              </Text>
+              <Text style={styles.stateSubtitle}>{meta.emptySub}</Text>
             </View>
           ) : (
             <ScrollView
@@ -361,6 +603,12 @@ export default function DictionaryScreen({ navigation }: any) {
                               <View style={styles.posBadge}>
                                 <Text style={styles.posBadgeText}>{posLabel}</Text>
                               </View>
+                            ) : activeView !== 'word' ? (
+                              <View style={[styles.posBadge, { borderColor: meta.accent }]}>
+                                <Text style={[styles.posBadgeText, { color: meta.accent }]}>
+                                  {meta.badge}
+                                </Text>
+                              </View>
                             ) : null}
                           </View>
                           <TouchableOpacity
@@ -379,7 +627,11 @@ export default function DictionaryScreen({ navigation }: any) {
                           >
                             <Text style={styles.accentLabel}>UK</Text>
                             {playingAudioKey === `gb-${item.id}` ? (
-                              <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.7 }] }} />
+                              <ActivityIndicator
+                                size="small"
+                                color="#FEF08A"
+                                style={{ transform: [{ scale: 0.7 }] }}
+                              />
                             ) : (
                               <Ionicons name="volume-medium" size={14} color="#FEF08A" />
                             )}
@@ -394,7 +646,11 @@ export default function DictionaryScreen({ navigation }: any) {
                           >
                             <Text style={styles.accentLabel}>US</Text>
                             {playingAudioKey === `us-${item.id}` ? (
-                              <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.7 }] }} />
+                              <ActivityIndicator
+                                size="small"
+                                color="#FEF08A"
+                                style={{ transform: [{ scale: 0.7 }] }}
+                              />
                             ) : (
                               <Ionicons name="volume-medium" size={14} color="#FEF08A" />
                             )}
@@ -417,7 +673,11 @@ export default function DictionaryScreen({ navigation }: any) {
                                 activeOpacity={0.7}
                               >
                                 {isCtxPlaying ? (
-                                  <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.75 }] }} />
+                                  <ActivityIndicator
+                                    size="small"
+                                    color="#FEF08A"
+                                    style={{ transform: [{ scale: 0.75 }] }}
+                                  />
                                 ) : (
                                   <Ionicons name="volume-medium" size={16} color="#FEF08A" />
                                 )}
@@ -511,6 +771,15 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(196, 181, 253, 0.2)',
   },
   title: { fontSize: 20, fontWeight: 'bold', color: '#FDF4FF', letterSpacing: 0.3 },
+  totalBadge: {
+    backgroundColor: 'rgba(254, 240, 138, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(254, 240, 138, 0.4)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  totalBadgeText: { color: '#FEF08A', fontSize: 13, fontWeight: 'bold' },
   dailyRecordsButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -527,6 +796,70 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
+
+  // 4 KARTLI HUB STİLLERİ
+  hubScroll: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 30 },
+  hubIntro: {
+    color: '#C4B5FD',
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 18,
+  },
+  hubGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 14,
+  },
+  hubCardWrap: {
+    width: '47.5%',
+  },
+  hubCard: {
+    backgroundColor: 'rgba(30, 15, 50, 0.5)',
+    borderRadius: 24,
+    padding: 18,
+    minHeight: 182,
+    justifyContent: 'space-between',
+    borderWidth: 1.2,
+    overflow: 'hidden',
+  },
+  hubCardYellow: { borderColor: 'rgba(254, 240, 138, 0.38)' },
+  hubCardTeal: { borderColor: 'rgba(45, 212, 191, 0.38)' },
+  hubCardPink: { borderColor: 'rgba(244, 114, 182, 0.38)' },
+  hubCardPurple: { borderColor: 'rgba(196, 181, 253, 0.38)' },
+  hubIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  hubCardTitle: {
+    color: '#FDF4FF',
+    fontSize: 17,
+    fontWeight: 'bold',
+    marginBottom: 4,
+  },
+  hubCardDesc: {
+    color: '#C4B5FD',
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 14,
+  },
+  hubCountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  hubCountNum: {
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+
   levelBarWrap: { marginBottom: 12 },
   levelBar: { paddingHorizontal: 20, gap: 10 },
   levelChip: {

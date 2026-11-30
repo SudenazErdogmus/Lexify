@@ -224,3 +224,12 @@ words.csv
 word_pos.csv
 
 media/
+
+# Unity
+/PaytakWorld/Library/
+/PaytakWorld/Temp/
+/PaytakWorld/Logs/
+/PaytakWorld/Obj/
+/PaytakWorld/UserSettings/
+/PaytakWorld/Build/
+/PaytakWorld/Builds/

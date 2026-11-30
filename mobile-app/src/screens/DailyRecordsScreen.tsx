@@ -23,9 +23,27 @@ import { playNaturalAudio, stopNaturalAudio } from '../utils/audioPlayer';
 const API_URL = 'http://192.168.1.107:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 
+type EntryCategory = 'word' | 'phrasal_verb' | 'idiom';
+type CategoryFilter = 'all' | EntryCategory;
+
+const PHRASAL_PARTICLES = new Set([
+  'up', 'down', 'in', 'out', 'on', 'off', 'away', 'back', 'over',
+  'through', 'around', 'about', 'into', 'onto', 'after', 'for',
+  'with', 'by', 'across', 'along', 'apart', 'aside', 'forward',
+  'together', 'under', 'without',
+]);
+
+const CATEGORY_TABS: { key: CategoryFilter; label: string }[] = [
+  { key: 'all', label: 'Tümü' },
+  { key: 'word', label: 'Kelimeler' },
+  { key: 'phrasal_verb', label: 'Phrasal Verbs' },
+  { key: 'idiom', label: 'Deyimler' },
+];
+
 interface SavedWord {
   id: number;
   word: string;
+  category?: string;
   cefr_level?: string;
   translation: string;
   definition: string;
@@ -42,6 +60,26 @@ interface DaySlot {
   dateKey: string;
   shortLabel: string;
   fullLabel: string;
+}
+
+function classifyEntry(item: SavedWord): EntryCategory {
+  const rawCat = (item.category || '').trim().toLowerCase();
+  if (rawCat === 'phrasal_verb' || rawCat === 'phrasal verb' || rawCat === 'phrasal') {
+    return 'phrasal_verb';
+  }
+  if (rawCat === 'idiom' || rawCat === 'deyim' || rawCat === 'idioms') {
+    return 'idiom';
+  }
+  if (rawCat === 'word' || rawCat === 'kelime') {
+    return 'word';
+  }
+
+  const tokens = (item.word || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1) return 'word';
+  if (tokens.length >= 2 && tokens.length <= 3 && PHRASAL_PARTICLES.has(tokens[1])) {
+    return 'phrasal_verb';
+  }
+  return 'idiom';
 }
 
 function buildRollingSevenDays(): DaySlot[] {
@@ -89,6 +127,7 @@ export default function DailyRecordsScreen({ navigation }: any) {
 
   const [words, setWords] = useState<SavedWord[]>([]);
   const [selectedDayKey, setSelectedDayKey] = useState<string>(todayKey);
+  const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -130,7 +169,12 @@ export default function DailyRecordsScreen({ navigation }: any) {
 
   const enrichWordMetadata = async (wordList: SavedWord[]) => {
     const uniqueWords = Array.from(
-      new Set(wordList.map((w) => w.word.trim().toLowerCase()).filter(Boolean))
+      new Set(
+        wordList
+          .filter((w) => classifyEntry(w) === 'word')
+          .map((w) => w.word.trim().toLowerCase())
+          .filter(Boolean)
+      )
     ).slice(0, 25);
 
     const token = await AsyncStorage.getItem('userToken');
@@ -243,11 +287,16 @@ export default function DailyRecordsScreen({ navigation }: any) {
     [daySlots, selectedDayKey]
   );
 
-  const dayWords = useMemo(() => {
+  const allDayWords = useMemo(() => {
     return words
       .filter((item) => getLocalDateKey(item.created_at) === activeDaySlot.dateKey)
       .sort((a, b) => a.word.toLowerCase().localeCompare(b.word.toLowerCase(), 'en'));
   }, [words, activeDaySlot]);
+
+  const filteredDayWords = useMemo(() => {
+    if (selectedCategory === 'all') return allDayWords;
+    return allDayWords.filter((item) => classifyEntry(item) === selectedCategory);
+  }, [allDayWords, selectedCategory]);
 
   return (
     <ImageBackground source={bgSource} style={styles.backgroundImage}>
@@ -268,7 +317,7 @@ export default function DailyRecordsScreen({ navigation }: any) {
             <Text style={styles.title}>Günlük Kayıtlar</Text>
 
             <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{dayWords.length}</Text>
+              <Text style={styles.countBadgeText}>{filteredDayWords.length}</Text>
             </View>
           </View>
 
@@ -307,6 +356,35 @@ export default function DailyRecordsScreen({ navigation }: any) {
             </ScrollView>
           </View>
 
+          <View style={styles.catBarWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.dayBar}
+            >
+              {CATEGORY_TABS.map((tab) => {
+                const isActive = selectedCategory === tab.key;
+                const catCount =
+                  tab.key === 'all'
+                    ? allDayWords.length
+                    : allDayWords.filter((w) => classifyEntry(w) === tab.key).length;
+
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    style={[styles.catChip, isActive && styles.catChipActive]}
+                    onPress={() => setSelectedCategory(tab.key)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.catChipText, isActive && styles.catChipTextActive]}>
+                      {tab.label} ({catCount})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
           <View style={styles.infoBanner}>
             <Ionicons name="refresh-circle-outline" size={16} color="#FEF08A" />
             <Text style={styles.infoBannerText}>
@@ -319,12 +397,12 @@ export default function DailyRecordsScreen({ navigation }: any) {
               <ActivityIndicator size="large" color="#FEF08A" />
               <Text style={styles.stateSubtitle}>Günlük kayıtlar yükleniyor...</Text>
             </View>
-          ) : dayWords.length === 0 ? (
+          ) : filteredDayWords.length === 0 ? (
             <View style={styles.centerState}>
               <Ionicons name="calendar-clear-outline" size={52} color="#C4B5FD" />
-              <Text style={styles.stateTitle}>Bu Gün Eklenen Kelime Yok</Text>
+              <Text style={styles.stateTitle}>Bu Kategoride Kayıt Yok</Text>
               <Text style={styles.stateSubtitle}>
-                {activeDaySlot.fullLabel} tarihinde genel sözlüğüne kelime eklendiğinde burada listelenir.
+                {activeDaySlot.fullLabel} tarihinde bu kategoriye eklenen ifade olduğunda burada listelenir.
               </Text>
             </View>
           ) : (
@@ -342,10 +420,16 @@ export default function DailyRecordsScreen({ navigation }: any) {
                 />
               }
             >
-              {dayWords.map((item) => {
+              {filteredDayWords.map((item) => {
                 const cleanKey = item.word.trim().toLowerCase();
+                const cat = classifyEntry(item);
                 const phonetic = phoneticsMap[cleanKey];
-                const posLabel = posMap[cleanKey];
+                const posLabel =
+                  cat === 'phrasal_verb'
+                    ? 'Phrasal Verb'
+                    : cat === 'idiom'
+                    ? 'Deyim'
+                    : posMap[cleanKey];
                 const isTrOpen = !!visibleContextTrIds[item.id];
                 const isTrLoading = !!loadingContextTrIds[item.id];
                 const trText = item.context_translation || '';
@@ -375,7 +459,11 @@ export default function DailyRecordsScreen({ navigation }: any) {
                       >
                         <Text style={styles.accentLabel}>UK</Text>
                         {playingAudioKey === `gb-${item.id}` ? (
-                          <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.7 }] }} />
+                          <ActivityIndicator
+                            size="small"
+                            color="#FEF08A"
+                            style={{ transform: [{ scale: 0.7 }] }}
+                          />
                         ) : (
                           <Ionicons name="volume-medium" size={14} color="#FEF08A" />
                         )}
@@ -390,7 +478,11 @@ export default function DailyRecordsScreen({ navigation }: any) {
                       >
                         <Text style={styles.accentLabel}>US</Text>
                         {playingAudioKey === `us-${item.id}` ? (
-                          <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.7 }] }} />
+                          <ActivityIndicator
+                            size="small"
+                            color="#FEF08A"
+                            style={{ transform: [{ scale: 0.7 }] }}
+                          />
                         ) : (
                           <Ionicons name="volume-medium" size={14} color="#FEF08A" />
                         )}
@@ -413,7 +505,11 @@ export default function DailyRecordsScreen({ navigation }: any) {
                             activeOpacity={0.7}
                           >
                             {isCtxPlaying ? (
-                              <ActivityIndicator size="small" color="#FEF08A" style={{ transform: [{ scale: 0.75 }] }} />
+                              <ActivityIndicator
+                                size="small"
+                                color="#FEF08A"
+                                style={{ transform: [{ scale: 0.75 }] }}
+                              />
                             ) : (
                               <Ionicons name="volume-medium" size={16} color="#FEF08A" />
                             )}
@@ -514,7 +610,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   countBadgeText: { color: '#FEF08A', fontSize: 13, fontWeight: 'bold' },
-  dayBarWrap: { marginBottom: 10 },
+  dayBarWrap: { marginBottom: 8 },
+  catBarWrap: { marginBottom: 10 },
   dayBar: { paddingHorizontal: 20, gap: 8 },
   dayChip: {
     flexDirection: 'row',
@@ -544,6 +641,20 @@ const styles = StyleSheet.create({
   },
   dayPillText: { color: '#FDF4FF', fontSize: 11, fontWeight: '700' },
   dayPillTextActive: { color: '#1E1B4B' },
+  catChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(196, 181, 253, 0.2)',
+  },
+  catChipActive: {
+    backgroundColor: 'rgba(45, 212, 191, 0.2)',
+    borderColor: '#2DD4BF',
+  },
+  catChipText: { color: '#C4B5FD', fontSize: 12, fontWeight: '600' },
+  catChipTextActive: { color: '#2DD4BF', fontWeight: 'bold' },
   infoBanner: {
     flexDirection: 'row',
     alignItems: 'center',

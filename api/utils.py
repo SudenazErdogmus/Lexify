@@ -22,6 +22,32 @@ def youtube_video_id_cikar(url):
     return None
 
 
+def _clamp_segments(raw_segments):
+    """
+    YouTube altyazılarında bir segmentin bitiş süresi (start + duration)
+    çoğunlukla bir sonraki segmentin başlangıcıyla çakışır.
+    Bu fonksiyon her segmentin bitişini sonraki segmentin başlangıcıyla sınırlar.
+    """
+    clamped = []
+    total = len(raw_segments)
+    for i, seg in enumerate(raw_segments):
+        start_s = float(seg.get("start", 0.0) or 0.0)
+        raw_end = float(seg.get("end", start_s + 0.5) or (start_s + 0.5))
+        end_s = max(start_s + 0.15, raw_end)
+
+        if i + 1 < total:
+            next_start = float(raw_segments[i + 1].get("start", 0.0) or 0.0)
+            if next_start > start_s + 0.05:
+                end_s = min(end_s, next_start)
+
+        clamped.append({
+            "text": seg.get("text", ""),
+            "start": round(start_s, 2),
+            "end": round(max(start_s + 0.12, end_s), 2),
+        })
+    return clamped
+
+
 def youtube_metni_cek(url, diller=None):
     if diller is None:
         diller = ['en', 'en-US', 'en-GB', 'en-CA', 'en-AU', 'en-IE', 'en-NZ', 'en-IN', 'tr']
@@ -55,7 +81,7 @@ def youtube_metni_cek(url, diller=None):
         if not fetched_transcript:
             return {"basarili": False, "hata": "Bu video için uygun bir altyazı bulunamadı."}
 
-        segments = []
+        raw_segments = []
         parcalar = []
         for snippet in fetched_transcript:
             temiz_parca = snippet.text.replace('\n', ' ').strip()
@@ -63,13 +89,14 @@ def youtube_metni_cek(url, diller=None):
                 continue
             start_sec = float(getattr(snippet, 'start', 0.0) or 0.0)
             dur_sec = float(getattr(snippet, 'duration', 0.0) or 0.0)
-            segments.append({
+            raw_segments.append({
                 "text": temiz_parca,
-                "start": round(start_sec, 2),
-                "end": round(start_sec + max(dur_sec, 0.5), 2),
+                "start": start_sec,
+                "end": start_sec + max(dur_sec, 0.3),
             })
             parcalar.append(temiz_parca)
 
+        segments = _clamp_segments(raw_segments)
         tam_metin = " ".join(parcalar)
         return {
             "basarili": True,
@@ -84,7 +111,8 @@ def youtube_metni_cek(url, diller=None):
 def cumle_zaman_araligi_bul(sentence, segments):
     """
     Verilen İngilizce cümlenin YouTube altyazı segmentleri içindeki
-    (start_sec, end_sec) aralığını bulur. Eşleşme yoksa (None, None) döner.
+    kelime bazlı hassas (start_sec, end_sec) aralığını bulur.
+    Bir sonraki cümlenin başlangıcına taşmayı engeller.
     """
     if not sentence or not segments:
         return None, None
@@ -93,12 +121,26 @@ def cumle_zaman_araligi_bul(sentence, segments):
     if len(target_tokens) < 2:
         return None, None
 
-    # Her kelimenin hangi segmente ait olduğunu haritala
+    clean_segments = _clamp_segments(segments)
+
+    # Her kelime için segment içi ağırlıklı (w_start, w_end) zamanı hesapla
     flat_tokens = []
-    for idx, seg in enumerate(segments):
+    for seg in clean_segments:
         seg_tokens = re.findall(r"[a-z0-9']+", (seg.get("text") or "").lower())
-        for tok in seg_tokens:
-            flat_tokens.append((tok, idx))
+        if not seg_tokens:
+            continue
+
+        seg_start = float(seg["start"])
+        seg_end = max(seg_start + 0.15, float(seg["end"]))
+        seg_dur = seg_end - seg_start
+        weights = [max(1.5, (len(tok) ** 0.85)) for tok in seg_tokens]
+        total_w = sum(weights) or 1.0
+
+        cursor_t = seg_start
+        for tok, w in zip(seg_tokens, weights):
+            w_dur = (w / total_w) * seg_dur
+            flat_tokens.append((tok, cursor_t, cursor_t + w_dur))
+            cursor_t += w_dur
 
     if not flat_tokens:
         return None, None
@@ -107,14 +149,25 @@ def cumle_zaman_araligi_bul(sentence, segments):
     n = len(target_tokens)
     m = len(words_only)
 
+    def _build_tight_range(start_idx: int, end_idx: int):
+        first_start = flat_tokens[start_idx][1]
+        last_end = flat_tokens[end_idx][2]
+
+        start_s = max(0.0, first_start - 0.10)
+        end_s = last_end + 0.08
+
+        # Bir sonraki kelime hemen geliyorsa onun başlangıcından önce kes
+        if end_idx + 1 < m:
+            next_word_start = flat_tokens[end_idx + 1][1]
+            if next_word_start > first_start + 0.25:
+                end_s = min(end_s, max(last_end, next_word_start - 0.04))
+
+        return round(start_s, 2), round(max(start_s + 0.35, end_s), 2)
+
     # 1) Birebir ardışık eşleşme dene
     for i in range(0, m - n + 1):
         if words_only[i:i + n] == target_tokens:
-            start_idx = flat_tokens[i][1]
-            end_idx = flat_tokens[i + n - 1][1]
-            start_s = max(0.0, float(segments[start_idx]["start"]) - 0.25)
-            end_s = float(segments[end_idx]["end"]) + 0.35
-            return round(start_s, 2), round(end_s, 2)
+            return _build_tight_range(i, i + n - 1)
 
     # 2) Ufak noktalama/kelime farkı varsa en yüksek örtüşen pencereyi bul
     target_set = set(target_tokens)
@@ -129,11 +182,7 @@ def cumle_zaman_araligi_bul(sentence, segments):
             best_range = (i, i + win - 1)
 
     if best_range and best_score >= 0.7:
-        start_idx = flat_tokens[best_range[0]][1]
-        end_idx = flat_tokens[best_range[1]][1]
-        start_s = max(0.0, float(segments[start_idx]["start"]) - 0.25)
-        end_s = float(segments[end_idx]["end"]) + 0.35
-        return round(start_s, 2), round(end_s, 2)
+        return _build_tight_range(best_range[0], best_range[1])
 
     return None, None
 
@@ -160,7 +209,7 @@ def icerik_cek(url):
 
 # --- TEST KISMI ---
 if __name__ == "__main__":
-    test_url = "https://www.youtube.com/watch?v=arj7oStGLkU"  # İngilizce bir video
+    test_url = "https://www.youtube.com/watch?v=arj7oStGLkU"
     print(f"Test ediliyor: {test_url}\n")
 
     sonuc = icerik_cek(test_url)

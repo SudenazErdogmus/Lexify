@@ -20,6 +20,7 @@ from .views import (
     PracticeAbandonView,
     SpeechToTextView,
     TTSAudioView,
+    TTSTimingsView,
 )
 
 router = DefaultRouter()
@@ -39,8 +40,9 @@ urlpatterns = [
     path('word-lookup/', WordLookupView.as_view(), name='word_lookup'),
     path('popular-words/', PopularWordsView.as_view(), name='popular_words'),
     path('dictionary/translate-contexts/', BatchContextTranslateView.as_view(), name='batch_context_translate'),
-    # Doğal Seslendirme & YouTube Ses Kesiti
+    # Doğal Seslendirme, Sesli Kitap Zaman Damgaları & YouTube Ses Kesiti
     path('audio/speak/', TTSAudioView.as_view(), name='audio_speak'),
+    path('audio/timings/', TTSTimingsView.as_view(), name='audio_timings'),
     # SM-2 Pratik & Sesli Dikte
     path('practice/deck/', PracticeDeckView.as_view(), name='practice_deck'),
     path('practice/extra-set/', PracticeExtraSetView.as_view(), name='practice_extra_set'),

@@ -12,6 +12,7 @@ import {
   Alert,
   Modal,
   ActivityIndicator,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,12 +33,15 @@ export default function ProfileScreen({ onLogout }: any) {
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
 
-  // Profil düzenleme alanları
-  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  // Ayrı Tam Sayfa Profil & Şifre Düzenleme Ekranı
+  const [showEditModal, setShowEditModal] = useState(false);
   const [editFirstName, setEditFirstName] = useState('');
   const [editLastName, setEditLastName] = useState('');
   const [editUsername, setEditUsername] = useState('');
   const [editEmail, setEditEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
   const [level, setLevel] = useState('B1');
@@ -128,68 +132,101 @@ export default function ProfileScreen({ onLogout }: any) {
   );
 
   const openProfileEditor = () => {
-    if (!isEditingProfile) {
-      setEditFirstName(firstName);
-      setEditLastName(lastName);
-      setEditUsername(username);
-      setEditEmail(email);
-    }
-    setIsEditingProfile((prev) => !prev);
+    setEditFirstName(firstName);
+    setEditLastName(lastName);
+    setEditUsername(username);
+    setEditEmail(email);
+    setNewPassword('');
+    setConfirmPassword('');
+    setShowNewPassword(false);
+    setShowEditModal(true);
   };
 
   const handleSaveProfile = async () => {
+    const cleanFirst = editFirstName.trim();
+    const cleanLast = editLastName.trim();
     const cleanUser = editUsername.trim();
     const cleanMail = editEmail.trim().toLowerCase();
+    const cleanPass = newPassword.trim();
+    const cleanConfirm = confirmPassword.trim();
 
+    if (!cleanFirst) {
+      Alert.alert('Zorunlu Alan', 'Lütfen isim alanını doldur.');
+      return;
+    }
+    if (!cleanLast) {
+      Alert.alert('Zorunlu Alan', 'Lütfen soyisim alanını doldur.');
+      return;
+    }
     if (!cleanUser) {
-      Alert.alert('Eksik Bilgi', 'Kullanıcı adı boş bırakılamaz.');
+      Alert.alert('Zorunlu Alan', 'Lütfen kullanıcı adı alanını doldur.');
       return;
     }
     if (!cleanMail || !cleanMail.includes('@')) {
-      Alert.alert('Geçersiz E-posta', 'Lütfen geçerli bir e-posta adresi gir.');
+      Alert.alert('Zorunlu Alan', 'Lütfen geçerli bir e-posta (Gmail) adresi gir.');
       return;
+    }
+    if (cleanPass || cleanConfirm) {
+      if (cleanPass.length < 6) {
+        Alert.alert('Geçersiz Şifre', 'Yeni şifre en az 6 karakter olmalıdır.');
+        return;
+      }
+      if (cleanPass !== cleanConfirm) {
+        Alert.alert('Şifre Uyuşmuyor', 'Girdiğin yeni şifreler birbiriyle eşleşmiyor.');
+        return;
+      }
     }
 
     setIsSavingProfile(true);
     try {
       const token = await AsyncStorage.getItem('userToken');
       if (token) {
+        const payload: Record<string, string> = {
+          first_name: cleanFirst,
+          last_name: cleanLast,
+          username: cleanUser,
+          email: cleanMail,
+        };
+        if (cleanPass) {
+          payload.new_password = cleanPass;
+        }
+
         const res = await fetch(`${API_URL}/api/me/`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({
-            first_name: editFirstName.trim(),
-            last_name: editLastName.trim(),
-            username: cleanUser,
-            email: cleanMail,
-          }),
+          body: JSON.stringify(payload),
         });
         const data = await res.json();
         if (!res.ok) {
           Alert.alert('Güncellenemedi', data.hata || 'Bilgiler kaydedilirken bir hata oluştu.');
           return;
         }
-        setFirstName(data.first_name || '');
-        setLastName(data.last_name || '');
+        setFirstName(data.first_name || cleanFirst);
+        setLastName(data.last_name || cleanLast);
         setUsername(data.username || cleanUser);
         setEmail(data.email || cleanMail);
       } else {
-        setFirstName(editFirstName.trim());
-        setLastName(editLastName.trim());
+        setFirstName(cleanFirst);
+        setLastName(cleanLast);
         setUsername(cleanUser);
         setEmail(cleanMail);
       }
 
-      await AsyncStorage.setItem('userFirstName', editFirstName.trim());
-      await AsyncStorage.setItem('userLastName', editLastName.trim());
+      await AsyncStorage.setItem('userFirstName', cleanFirst);
+      await AsyncStorage.setItem('userLastName', cleanLast);
       await AsyncStorage.setItem('username', cleanUser);
       await AsyncStorage.setItem('userEmail', cleanMail);
 
-      setIsEditingProfile(false);
-      Alert.alert('Güncellendi', 'Profil bilgilerin başarıyla kaydedildi.');
+      setShowEditModal(false);
+      Alert.alert(
+        'Kaydedildi',
+        cleanPass
+          ? 'Profil bilgilerin ve yeni şifren güncellendi.'
+          : 'Profil bilgilerin başarıyla güncellendi.'
+      );
     } catch {
       Alert.alert('Bağlantı Hatası', 'Sunucuya ulaşılamadı.');
     } finally {
@@ -259,6 +296,10 @@ export default function ProfileScreen({ onLogout }: any) {
   const displayPrimaryName = fullName || username || 'Kullanıcı';
   const avatarInitial = displayPrimaryName.charAt(0).toUpperCase();
 
+  const liveEditPreviewName =
+    `${editFirstName} ${editLastName}`.trim() || editUsername.trim() || displayPrimaryName;
+  const liveEditInitial = liveEditPreviewName.charAt(0).toUpperCase();
+
   return (
     <ImageBackground source={bgSource} style={styles.backgroundImage}>
       <LinearGradient
@@ -271,26 +312,34 @@ export default function ProfileScreen({ onLogout }: any) {
           </View>
 
           <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-            {/* KULLANICI KARTI */}
-            <BlurView intensity={45} tint="dark" style={styles.profileCard}>
-              <View style={styles.avatarCircle}>
-                <Text style={styles.avatarLetter}>{avatarInitial}</Text>
-              </View>
-              <View style={styles.profileInfo}>
-                <View style={styles.nameRow}>
-                  <Text style={styles.username} numberOfLines={1}>
-                    {displayPrimaryName}
-                  </Text>
-                  <View style={[styles.planBadge, isPro && styles.planBadgePro]}>
-                    <Text style={[styles.planBadgeText, isPro && styles.planBadgeTextPro]}>
-                      {isPro ? 'PRO' : 'ÜCRETSİZ'}
-                    </Text>
+            {/* ÜST PROFİL KARTI — DOKUNUNCA HESAP & ŞİFRE DÜZENLEME EKRANINI AÇAR */}
+            <TouchableOpacity activeOpacity={0.85} onPress={openProfileEditor}>
+              <BlurView intensity={45} tint="dark" style={styles.profileCard}>
+                <View style={styles.avatarCircle}>
+                  <Text style={styles.avatarLetter}>{avatarInitial}</Text>
+                  <View style={styles.avatarEditDot}>
+                    <Ionicons name="pencil" size={11} color="#1E1B4B" />
                   </View>
                 </View>
-                {username ? <Text style={styles.nicknameText}>@{username}</Text> : null}
-                <Text style={styles.emailText}>{email || 'E-posta eklenmedi'}</Text>
-              </View>
-            </BlurView>
+
+                <View style={styles.profileInfo}>
+                  <View style={styles.nameRow}>
+                    <Text style={styles.username} numberOfLines={1}>
+                      {displayPrimaryName}
+                    </Text>
+                    <View style={[styles.planBadge, isPro && styles.planBadgePro]}>
+                      <Text style={[styles.planBadgeText, isPro && styles.planBadgeTextPro]}>
+                        {isPro ? 'PRO' : 'ÜCRETSİZ'}
+                      </Text>
+                    </View>
+                  </View>
+                  {username ? <Text style={styles.nicknameText}>@{username}</Text> : null}
+                  <Text style={styles.emailText}>{email || 'E-posta eklenmedi'}</Text>
+                </View>
+
+                <Ionicons name="chevron-forward" size={20} color="#FEF08A" />
+              </BlurView>
+            </TouchableOpacity>
 
             {/* CANLI İSTATİSTİKLER */}
             <View style={styles.statsRow}>
@@ -375,78 +424,21 @@ export default function ProfileScreen({ onLogout }: any) {
             <BlurView intensity={35} tint="dark" style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>Hesap Ayarları</Text>
 
-              {/* Profil Bilgilerini Düzenle (Ad Soyad, Kullanıcı Adı, E-posta) */}
-              <TouchableOpacity style={styles.menuRow} onPress={openProfileEditor}>
+              {/* Ayrı Tam Sayfa Profil & Şifre Düzenleme Ekranını Açar */}
+              <TouchableOpacity
+                style={styles.menuRow}
+                onPress={openProfileEditor}
+                activeOpacity={0.75}
+              >
                 <View style={styles.menuLeft}>
                   <Ionicons name="person-circle-outline" size={20} color="#C4B5FD" />
-                  <Text style={styles.menuText}>Profil Bilgilerini Düzenle</Text>
-                </View>
-                <Ionicons
-                  name={isEditingProfile ? 'chevron-up' : 'chevron-down'}
-                  size={18}
-                  color="#94A3B8"
-                />
-              </TouchableOpacity>
-
-              {isEditingProfile && (
-                <View style={styles.editProfileBox}>
-                  <View style={styles.editNameRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.fieldLabel}>Ad</Text>
-                      <TextInput
-                        style={styles.input}
-                        value={editFirstName}
-                        onChangeText={setEditFirstName}
-                        placeholder="Adınız"
-                        placeholderTextColor="#94A3B8"
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.fieldLabel}>Soyad</Text>
-                      <TextInput
-                        style={styles.input}
-                        value={editLastName}
-                        onChangeText={setEditLastName}
-                        placeholder="Soyadınız"
-                        placeholderTextColor="#94A3B8"
-                      />
-                    </View>
+                  <View>
+                    <Text style={styles.menuText}>Profil Bilgilerini Düzenle</Text>
+                    <Text style={styles.menuSubText}>Ad, soyad, kullanıcı adı, e-posta ve şifre</Text>
                   </View>
-
-                  <Text style={styles.fieldLabel}>Kullanıcı Adı (Herkese Açık)</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={editUsername}
-                    onChangeText={setEditUsername}
-                    placeholder="Örn: patnick"
-                    placeholderTextColor="#94A3B8"
-                    autoCapitalize="none"
-                  />
-
-                  <Text style={styles.fieldLabel}>E-posta Adresi</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={editEmail}
-                    onChangeText={setEditEmail}
-                    placeholder="ornek@mail.com"
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                  />
-
-                  <TouchableOpacity
-                    style={[styles.saveFullBtn, isSavingProfile && { opacity: 0.7 }]}
-                    onPress={handleSaveProfile}
-                    disabled={isSavingProfile}
-                  >
-                    {isSavingProfile ? (
-                      <ActivityIndicator size="small" color="#1E1B4B" />
-                    ) : (
-                      <Text style={styles.saveBtnText}>Değişiklikleri Kaydet</Text>
-                    )}
-                  </TouchableOpacity>
                 </View>
-              )}
+                <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+              </TouchableOpacity>
 
               <View style={styles.divider} />
 
@@ -496,6 +488,184 @@ export default function ProfileScreen({ onLogout }: any) {
               <Text style={styles.logoutText}>Çıkış Yap</Text>
             </TouchableOpacity>
           </ScrollView>
+
+          {/* TAM SAYFA PROFİL & ŞİFRE GÜNCELLEME EKRANI */}
+          <Modal visible={showEditModal} animationType="slide">
+            <ImageBackground source={bgSource} style={styles.backgroundImage}>
+              <LinearGradient
+                colors={['rgba(26, 11, 46, 0.75)', 'rgba(26, 11, 46, 0.96)', 'rgba(26, 11, 46, 1)']}
+                style={styles.overlay}
+              >
+                <SafeAreaView style={styles.container}>
+                  <View style={styles.editScreenHeader}>
+                    <TouchableOpacity
+                      onPress={() => setShowEditModal(false)}
+                      style={styles.editBackBtn}
+                      activeOpacity={0.75}
+                    >
+                      <Ionicons name="arrow-back" size={22} color="#C4B5FD" />
+                    </TouchableOpacity>
+                    <Text style={styles.editScreenTitle}>Hesap & Profil Düzenle</Text>
+                    <TouchableOpacity
+                      onPress={handleSaveProfile}
+                      disabled={isSavingProfile}
+                      style={styles.editTopSaveBtn}
+                      activeOpacity={0.8}
+                    >
+                      {isSavingProfile ? (
+                        <ActivityIndicator size="small" color="#1E1B4B" />
+                      ) : (
+                        <Text style={styles.editTopSaveText}>Kaydet</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+
+                  <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                    style={{ flex: 1 }}
+                  >
+                    <ScrollView
+                      contentContainerStyle={styles.editScroll}
+                      showsVerticalScrollIndicator={false}
+                    >
+                      {/* Büyük Sarı Avatar Önizleme */}
+                      <View style={styles.editAvatarSection}>
+                        <View style={styles.editLargeAvatar}>
+                          <Text style={styles.editLargeAvatarText}>{liveEditInitial}</Text>
+                        </View>
+                        <Text style={styles.editPreviewName}>{liveEditPreviewName}</Text>
+                        <Text style={styles.editRequiredHint}>
+                          * ile işaretli alanlar zorunludur
+                        </Text>
+                      </View>
+
+                      {/* ZORUNLU KİŞİSEL BİLGİLER KARTI */}
+                      <BlurView intensity={40} tint="dark" style={styles.sectionCard}>
+                        <Text style={styles.sectionTitle}>Kişisel Bilgiler</Text>
+
+                        <View style={styles.editNameRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.fieldLabel}>
+                              İsim <Text style={styles.requiredStar}>*</Text>
+                            </Text>
+                            <TextInput
+                              style={styles.input}
+                              value={editFirstName}
+                              onChangeText={setEditFirstName}
+                              placeholder="İsminiz"
+                              placeholderTextColor="#94A3B8"
+                            />
+                          </View>
+
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.fieldLabel}>
+                              Soyisim <Text style={styles.requiredStar}>*</Text>
+                            </Text>
+                            <TextInput
+                              style={styles.input}
+                              value={editLastName}
+                              onChangeText={setEditLastName}
+                              placeholder="Soyisminiz"
+                              placeholderTextColor="#94A3B8"
+                            />
+                          </View>
+                        </View>
+
+                        <Text style={styles.fieldLabel}>
+                          Kullanıcı Adı <Text style={styles.requiredStar}>*</Text>
+                        </Text>
+                        <TextInput
+                          style={styles.input}
+                          value={editUsername}
+                          onChangeText={setEditUsername}
+                          placeholder="Örn: ladypadme"
+                          placeholderTextColor="#94A3B8"
+                          autoCapitalize="none"
+                        />
+
+                        <Text style={styles.fieldLabel}>
+                          Gmail / E-posta <Text style={styles.requiredStar}>*</Text>
+                        </Text>
+                        <TextInput
+                          style={styles.input}
+                          value={editEmail}
+                          onChangeText={setEditEmail}
+                          placeholder="ornek@gmail.com"
+                          placeholderTextColor="#94A3B8"
+                          keyboardType="email-address"
+                          autoCapitalize="none"
+                        />
+                      </BlurView>
+
+                      {/* GÜVENLİ ŞİFRE GÜNCELLEME KARTI */}
+                      <BlurView intensity={40} tint="dark" style={styles.sectionCard}>
+                        <View style={styles.passwordCardHeader}>
+                          <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
+                            Şifre Güncelleme
+                          </Text>
+                          <View style={styles.maskedPassPill}>
+                            <Ionicons name="lock-closed" size={12} color="#FEF08A" />
+                            <Text style={styles.maskedPassText}>••••••••</Text>
+                          </View>
+                        </View>
+
+                        <Text style={styles.passwordHint}>
+                          Mevcut şifren güvenlik nedeniyle gizlidir. Şifreni değiştirmek istemiyorsan aşağıdaki alanları boş bırak.
+                        </Text>
+
+                        <Text style={styles.fieldLabel}>Yeni Şifre</Text>
+                        <View style={styles.passwordInputWrap}>
+                          <TextInput
+                            style={styles.passwordInput}
+                            value={newPassword}
+                            onChangeText={setNewPassword}
+                            placeholder="En az 6 karakter"
+                            placeholderTextColor="#94A3B8"
+                            secureTextEntry={!showNewPassword}
+                            autoCapitalize="none"
+                          />
+                          <TouchableOpacity
+                            onPress={() => setShowNewPassword((prev) => !prev)}
+                            style={styles.eyeButton}
+                          >
+                            <Ionicons
+                              name={showNewPassword ? 'eye-off-outline' : 'eye-outline'}
+                              size={19}
+                              color="#C4B5FD"
+                            />
+                          </TouchableOpacity>
+                        </View>
+
+                        <Text style={styles.fieldLabel}>Yeni Şifre (Tekrar)</Text>
+                        <TextInput
+                          style={styles.input}
+                          value={confirmPassword}
+                          onChangeText={setConfirmPassword}
+                          placeholder="Yeni şifreni tekrar gir"
+                          placeholderTextColor="#94A3B8"
+                          secureTextEntry={!showNewPassword}
+                          autoCapitalize="none"
+                        />
+                      </BlurView>
+
+                      <TouchableOpacity
+                        style={[styles.saveFullBtn, isSavingProfile && { opacity: 0.7 }]}
+                        onPress={handleSaveProfile}
+                        disabled={isSavingProfile}
+                        activeOpacity={0.85}
+                      >
+                        {isSavingProfile ? (
+                          <ActivityIndicator size="small" color="#1E1B4B" />
+                        ) : (
+                          <Text style={styles.saveBtnText}>Değişiklikleri Kaydet</Text>
+                        )}
+                      </TouchableOpacity>
+                    </ScrollView>
+                  </KeyboardAvoidingView>
+                </SafeAreaView>
+              </LinearGradient>
+            </ImageBackground>
+          </Modal>
 
           {/* ABONELİK MODAL */}
           <Modal visible={showProModal} transparent animationType="slide">
@@ -608,7 +778,20 @@ const styles = StyleSheet.create({
     marginRight: 14,
   },
   avatarLetter: { color: '#FEF08A', fontSize: 26, fontWeight: 'bold' },
-  profileInfo: { flex: 1 },
+  avatarEditDot: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#FEF08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#1E1B4B',
+  },
+  profileInfo: { flex: 1, paddingRight: 8 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   username: { color: '#FDF4FF', fontSize: 20, fontWeight: 'bold', flexShrink: 1 },
   nicknameText: { color: '#C4B5FD', fontSize: 13, fontWeight: '600', marginTop: 2 },
@@ -694,27 +877,6 @@ const styles = StyleSheet.create({
   menuLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, paddingRight: 10 },
   menuText: { color: '#FDF4FF', fontSize: 15, fontWeight: '500' },
   menuSubText: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
-  editProfileBox: { marginTop: 12, gap: 8 },
-  editNameRow: { flexDirection: 'row', gap: 10 },
-  fieldLabel: { color: '#C4B5FD', fontSize: 11, fontWeight: '600', marginBottom: 4, marginTop: 4 },
-  input: {
-    backgroundColor: 'rgba(0, 0, 0, 0.35)',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: '#FDF4FF',
-    borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.35)',
-  },
-  saveFullBtn: {
-    backgroundColor: '#FEF08A',
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 8,
-  },
-  saveBtnText: { color: '#1E1B4B', fontWeight: 'bold', fontSize: 14 },
   divider: { height: 1, backgroundColor: 'rgba(255, 255, 255, 0.08)', marginVertical: 14 },
   connectedPill: {
     backgroundColor: 'rgba(134, 239, 172, 0.16)',
@@ -745,6 +907,103 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   logoutText: { color: '#FDA4AF', fontSize: 16, fontWeight: 'bold' },
+
+  // TAM SAYFA PROFİL & ŞİFRE DÜZENLEME EKRANI STİLLERİ
+  editScreenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  editBackBtn: {
+    padding: 8,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(196, 181, 253, 0.2)',
+  },
+  editScreenTitle: { fontSize: 18, fontWeight: 'bold', color: '#FDF4FF' },
+  editTopSaveBtn: {
+    backgroundColor: '#FEF08A',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  editTopSaveText: { color: '#1E1B4B', fontSize: 13, fontWeight: 'bold' },
+  editScroll: { paddingHorizontal: 20, paddingBottom: 36 },
+  editAvatarSection: {
+    alignItems: 'center',
+    marginTop: 6,
+    marginBottom: 20,
+  },
+  editLargeAvatar: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    backgroundColor: 'rgba(254, 240, 138, 0.22)',
+    borderWidth: 2,
+    borderColor: '#FEF08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  editLargeAvatarText: { color: '#FEF08A', fontSize: 36, fontWeight: 'bold' },
+  editPreviewName: { color: '#FDF4FF', fontSize: 19, fontWeight: 'bold' },
+  editRequiredHint: { color: '#94A3B8', fontSize: 12, marginTop: 4 },
+  editNameRow: { flexDirection: 'row', gap: 10 },
+  fieldLabel: { color: '#C4B5FD', fontSize: 12, fontWeight: '600', marginBottom: 5, marginTop: 10 },
+  requiredStar: { color: '#FEF08A', fontWeight: 'bold' },
+  input: {
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    color: '#FDF4FF',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.35)',
+  },
+  passwordCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  maskedPassPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(254, 240, 138, 0.14)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  maskedPassText: { color: '#FEF08A', fontSize: 12, fontWeight: 'bold', letterSpacing: 1 },
+  passwordHint: { color: '#94A3B8', fontSize: 12, lineHeight: 17, marginBottom: 4 },
+  passwordInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.35)',
+  },
+  passwordInput: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    color: '#FDF4FF',
+  },
+  eyeButton: { paddingHorizontal: 12, paddingVertical: 10 },
+  saveFullBtn: {
+    backgroundColor: '#FEF08A',
+    paddingVertical: 15,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  saveBtnText: { color: '#1E1B4B', fontWeight: 'bold', fontSize: 15 },
 
   modalBackdrop: {
     flex: 1,

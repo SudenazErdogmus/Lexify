@@ -9,7 +9,6 @@ import {
   ImageBackground,
   Platform,
   ActivityIndicator,
-  Alert,
   Modal,
   TextInput,
 } from 'react-native';
@@ -20,6 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import YoutubePlayer from 'react-native-youtube-iframe';
 import WordLookupModal from '../components/WordLookupModal';
+import LexifyAlertModal, { LexifyAlertVariant } from '../components/LexifyAlertModal';
 import {
   playNaturalAudio,
   stopNaturalAudio,
@@ -30,7 +30,126 @@ const YoutubePlayerView = YoutubePlayer as any;
 const API_URL = 'http://192.168.1.107:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 const DOT_TOKEN = '\uE000';
-const SYNC_LEAD_SEC = 0.4;
+const SPLIT_MARKER = '\uE001';
+const SYNC_LEAD_SEC = 0.38;
+
+const YOUTUBE_WEBVIEW_STYLE = { opacity: 0.99 };
+const YOUTUBE_INITIAL_PARAMS = {
+  controls: true,
+  modestbranding: true,
+  rel: false,
+};
+
+function buildPlayerPatchScript(fallbackVideoId: string): string {
+  const safeId = JSON.stringify(fallbackVideoId || '');
+  return `
+    (function() {
+      var fallbackVideoId = ${safeId};
+      var attempts = 0;
+      function patchPlayer() {
+        attempts += 1;
+        var p = null;
+        try {
+          if (typeof player !== 'undefined' && player) {
+            p = player;
+          } else if (window.player) {
+            p = window.player;
+          }
+        } catch (e) {}
+
+        if (!p || typeof p.seekTo !== 'function' || typeof p.loadVideoById !== 'function') {
+          if (attempts < 80) {
+            setTimeout(patchPlayer, 150);
+          }
+          return;
+        }
+        if (p.__lexifyPatched) return;
+        p.__lexifyPatched = true;
+
+        var origSeekTo = p.seekTo.bind(p);
+        var origPlayVideo = p.playVideo ? p.playVideo.bind(p) : null;
+        var origLoadVideoById = p.loadVideoById.bind(p);
+
+        p.seekTo = function(sec, allowSeekAhead) {
+          var target = Number(sec);
+          if (isNaN(target) || target < 0) target = 0;
+
+          var st = -1;
+          try { st = p.getPlayerState(); } catch (e) {}
+
+          if (st === 2 || st === 0 || st === 5) {
+            var vid = fallbackVideoId;
+            try {
+              var vd = p.getVideoData ? p.getVideoData() : null;
+              if (vd && vd.video_id) vid = vd.video_id;
+            } catch (e) {}
+
+            if (vid) {
+              try {
+                origLoadVideoById({ videoId: vid, startSeconds: target });
+                setTimeout(function() {
+                  try {
+                    var afterSt = p.getPlayerState();
+                    if ((afterSt === 2 || afterSt === 5) && origPlayVideo) {
+                      origPlayVideo();
+                    }
+                  } catch (e) {}
+                }, 350);
+                return;
+              } catch (e) {}
+            }
+          }
+
+          origSeekTo(target, allowSeekAhead !== false);
+          if (st !== 1 && origPlayVideo) {
+            try { origPlayVideo(); } catch (e) {}
+          }
+        };
+      }
+      patchPlayer();
+    })();
+    true;
+  `;
+}
+
+const MemoYoutubePlayer = React.memo(
+  ({
+    playerRef,
+    videoId,
+    play,
+    onChangeState,
+  }: {
+    playerRef: any;
+    videoId: string;
+    play: boolean;
+    onChangeState: (state: string) => void;
+  }) => {
+    const webViewProps = useMemo(
+      () => ({
+        mediaPlaybackRequiresUserAction: false,
+        allowsInlineMediaPlayback: true,
+        sharedCookiesEnabled: true,
+        thirdPartyCookiesEnabled: true,
+        injectedJavaScript: buildPlayerPatchScript(videoId),
+      }),
+      [videoId]
+    );
+
+    return (
+      <YoutubePlayerView
+        ref={playerRef}
+        height={202}
+        play={play}
+        videoId={videoId}
+        forceAndroidAutoplay={true}
+        webViewProps={webViewProps}
+        webViewStyle={YOUTUBE_WEBVIEW_STYLE}
+        initialPlayerParams={YOUTUBE_INITIAL_PARAMS}
+        onChangeState={onChangeState}
+      />
+    );
+  }
+);
 
 interface TranscriptSegment {
   text: string;
@@ -59,31 +178,38 @@ interface SentenceTiming {
   wordTimings: Record<number, WordTiming>;
 }
 
+interface CustomAlertState {
+  visible: boolean;
+  title: string;
+  message: string;
+  variant?: LexifyAlertVariant;
+  icon?: keyof typeof Ionicons.glyphMap;
+  confirmText?: string;
+  cancelText?: string;
+  confirmDestructive?: boolean;
+  onConfirm: () => void;
+  onCancel?: () => void;
+}
+
 function splitIntoSentences(text: string): string[] {
   const normalized = (text || '').replace(/\s+/g, ' ').trim();
   if (!normalized) return [];
 
   const protectedText = normalized
-    .replace(/\b(a\.m|p\.m|e\.g|i\.e|u\.s|u\.k|u\.n|ph\.d)\./gi, (m) =>
-      m.replace(/\./g, DOT_TOKEN)
-    )
+    .replace(/\b(a\.m|p\.m|e\.g|i\.e|ph\.d)\./gi, (m) => m.replace(/\./g, DOT_TOKEN))
+    .replace(/\b(u\.s|u\.k|u\.n)\.(?=\s+[a-z0-9])/gi, (m) => m.replace(/\./g, DOT_TOKEN))
     .replace(
       /\b(mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|inc|ltd|co|fig|no|approx)\./gi,
       (m) => m.replace(/\./g, DOT_TOKEN)
     )
     .replace(/(\d)\.(\d)/g, `$1${DOT_TOKEN}$2`);
 
-  const matches = protectedText.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) || [protectedText];
-  return matches
+  const marked = protectedText.replace(/([.!?]+["”’'\)\]]*)\s+/g, `$1${SPLIT_MARKER}`);
+
+  return marked
+    .split(SPLIT_MARKER)
     .map((s) => s.replace(new RegExp(DOT_TOKEN, 'g'), '.').trim())
     .filter(Boolean);
-}
-
-function formatSeconds(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec || 0));
-  const m = Math.floor(safe / 60);
-  const s = safe % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function distributeWordTimings(
@@ -100,12 +226,12 @@ function distributeWordTimings(
     if (!cleaned) return;
     wordEntries.push({
       tIdx,
-      weight: Math.max(2, cleaned.length) + 1,
+      weight: Math.max(1.8, Math.pow(cleaned.length, 0.85)) + 0.6,
     });
   });
 
   const totalWeight = wordEntries.reduce((acc, item) => acc + item.weight, 0);
-  const totalDur = Math.max(0.4, endSec - startSec);
+  const totalDur = Math.max(0.35, endSec - startSec);
   const map: Record<number, WordTiming> = {};
 
   let cur = startSec;
@@ -126,20 +252,47 @@ function buildSentenceTimings(
     return sentences.map(() => ({ start: null, end: null, wordTimings: {} }));
   }
 
+  // 1) Çakışan YouTube segment bitişlerini bir sonraki segmentin başlangıcıyla sınırla
+  const clampedSegments = segments.map((seg, idx) => {
+    const segStart = Number(seg.start) || 0;
+    const rawEnd = Math.max(segStart + 0.18, Number(seg.end) || segStart + 1);
+    let segEnd = rawEnd;
+    if (idx + 1 < segments.length) {
+      const nextStart = Number(segments[idx + 1].start) || 0;
+      if (nextStart > segStart + 0.05) {
+        segEnd = Math.min(rawEnd, nextStart);
+      }
+    }
+    return {
+      text: seg.text || '',
+      start: segStart,
+      end: Math.max(segStart + 0.12, segEnd),
+    };
+  });
+
+  // 2) Segment sonundaki sessizlik/efekt payını gerçek konuşma hızına göre kırp
   const flatTokens: { tok: string; segIdx: number; wStart: number; wEnd: number }[] = [];
-  segments.forEach((seg, idx) => {
-    const segWords = (seg.text || '').toLowerCase().match(/[a-z0-9']+/g) || [];
+  clampedSegments.forEach((seg, idx) => {
+    const rawText = seg.text || '';
+    const segWords = rawText.toLowerCase().match(/[a-z0-9']+/g) || [];
     if (!segWords.length) return;
 
-    const segStart = Number(seg.start) || 0;
-    const segEnd = Math.max(segStart + 0.3, Number(seg.end) || segStart + 1);
-    const segDur = segEnd - segStart;
-    const weights = segWords.map((w) => Math.max(2, w.length) + 1);
+    const rawSegDur = Math.max(0.15, seg.end - seg.start);
+    const totalChars = segWords.reduce((sum, w) => sum + w.length, 0);
+    const punctCount = (rawText.match(/[,.;:!?]/g) || []).length;
+
+    const estimatedSpeechDur = Math.max(
+      0.42,
+      totalChars / 16.0 + segWords.length * 0.05 + punctCount * 0.14
+    );
+
+    const effectiveDur = Math.min(rawSegDur, estimatedSpeechDur);
+    const weights = segWords.map((w) => Math.max(1.8, Math.pow(w.length, 0.85)) + 0.6);
     const totalW = weights.reduce((a, b) => a + b, 0);
 
-    let tCursor = segStart;
+    let tCursor = seg.start;
     segWords.forEach((tok, wIdx) => {
-      const wDur = (weights[wIdx] / Math.max(totalW, 1)) * segDur;
+      const wDur = (weights[wIdx] / Math.max(totalW, 1)) * effectiveDur;
       flatTokens.push({
         tok,
         segIdx: idx,
@@ -241,6 +394,44 @@ function buildSentenceTimings(
   });
 }
 
+function findPositionForTime(
+  t: number,
+  sentenceTimings: SentenceTiming[]
+): { sentIdx: number; wordIdx: number } {
+  let foundSentIdx = -1;
+  for (let i = 0; i < sentenceTimings.length; i++) {
+    const item = sentenceTimings[i];
+    if (item.start == null || item.end == null) continue;
+    if (t >= item.start) {
+      foundSentIdx = i;
+    } else {
+      break;
+    }
+  }
+
+  let foundWordIdx = -1;
+  if (foundSentIdx >= 0) {
+    const wtMap = sentenceTimings[foundSentIdx].wordTimings;
+    const entries = Object.entries(wtMap).sort((a, b) => Number(a[0]) - Number(b[0]));
+
+    for (let k = 0; k < entries.length; k++) {
+      const tIdx = Number(entries[k][0]);
+      const wt = entries[k][1];
+      if (t >= wt.start) {
+        foundWordIdx = tIdx;
+      } else {
+        break;
+      }
+    }
+
+    if (foundWordIdx === -1 && entries.length > 0) {
+      foundWordIdx = Number(entries[0][0]);
+    }
+  }
+
+  return { sentIdx: foundSentIdx, wordIdx: foundWordIdx };
+}
+
 export default function TextsScreen() {
   const [texts, setTexts] = useState<SavedText[]>([]);
   const [savedWordsMap, setSavedWordsMap] = useState<Record<string, any>>({});
@@ -251,6 +442,36 @@ export default function TextsScreen() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
+
+  // Özel Lexify uyarı modalı
+  const [alertState, setAlertState] = useState<CustomAlertState>({
+    visible: false,
+    title: '',
+    message: '',
+    onConfirm: () => {},
+  });
+
+  const closeAlert = useCallback(() => {
+    setAlertState((prev) => ({ ...prev, visible: false }));
+  }, []);
+
+  const showAlert = useCallback(
+    (config: Omit<CustomAlertState, 'visible'>) => {
+      setAlertState({
+        ...config,
+        visible: true,
+        onConfirm: () => {
+          closeAlert();
+          config.onConfirm();
+        },
+        onCancel: () => {
+          closeAlert();
+          config.onCancel?.();
+        },
+      });
+    },
+    [closeAlert]
+  );
 
   // Cümle bazlı Türkçe çeviri & ses durumları
   const [sentenceTranslations, setSentenceTranslations] = useState<Record<string, string>>({});
@@ -266,14 +487,31 @@ export default function TextsScreen() {
     videoTime: 0,
     wallMs: 0,
   });
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+
+  const ytPlayPropRef = useRef(false);
+  const isVideoAdvancingRef = useRef(false);
+  const manualPauseUntilRef = useRef(0);
+  const seekGraceUntilRef = useRef(0);
+  const pendingSeekTargetRef = useRef<number | null>(null);
+  const lastPolledTimeRef = useRef(0);
+  const stalePollCountRef = useRef(0);
+
+  const [ytPlayProp, setYtPlayProp] = useState(false);
+  const [isVideoAdvancing, setIsVideoAdvancing] = useState(false);
   const [activeSentenceIdx, setActiveSentenceIdx] = useState<number>(-1);
   const [activeWordTokenIdx, setActiveWordTokenIdx] = useState<number>(-1);
-  const [autoScroll, setAutoScroll] = useState(true);
 
-  // Kelime anlamı modalı (UK/US, IPA, Sözlüğe Ekle)
+  const setYtPlayPropSafe = useCallback((next: boolean) => {
+    ytPlayPropRef.current = next;
+    setYtPlayProp(next);
+  }, []);
+
+  const setVideoAdvancingSafe = useCallback((next: boolean) => {
+    isVideoAdvancingRef.current = next;
+    setIsVideoAdvancing(next);
+  }, []);
+
+  // Kelime anlamı modalı
   const [lookupTarget, setLookupTarget] = useState<{
     word: string;
     contextSentence: string;
@@ -292,6 +530,43 @@ export default function TextsScreen() {
   const sentenceTimings = useMemo(
     () => buildSentenceTimings(sentences, selectedText?.segments),
     [sentences, selectedText?.segments]
+  );
+
+  const handlePlayerStateChange = useCallback(
+    (state: string) => {
+      if (state === 'playing') {
+        if (Date.now() < manualPauseUntilRef.current) {
+          return;
+        }
+        setYtPlayPropSafe(true);
+        playerRef.current
+          ?.getCurrentTime?.()
+          .then((t: number) => {
+            if (typeof t !== 'number' || Number.isNaN(t)) return;
+            const pendingTarget = pendingSeekTargetRef.current;
+            if (pendingTarget !== null && Math.abs(t - pendingTarget) > 2.5) {
+              playerRef.current?.seekTo?.(pendingTarget, true);
+              return;
+            }
+            pendingSeekTargetRef.current = null;
+            seekGraceUntilRef.current = 0;
+            stalePollCountRef.current = 0;
+            lastPolledTimeRef.current = t;
+            syncAnchorRef.current = { videoTime: t, wallMs: Date.now() };
+            setVideoAdvancingSafe(true);
+          })
+          .catch(() => {});
+      } else if (state === 'paused' || state === 'ended' || state === 'cued' || state === 'unstarted') {
+        setVideoAdvancingSafe(false);
+        stalePollCountRef.current = 0;
+        if (Date.now() >= seekGraceUntilRef.current) {
+          setYtPlayPropSafe(false);
+        }
+      } else if (state === 'buffering') {
+        setVideoAdvancingSafe(false);
+      }
+    },
+    [setYtPlayPropSafe, setVideoAdvancingSafe]
   );
 
   const loadData = async () => {
@@ -324,18 +599,23 @@ export default function TextsScreen() {
     useCallback(() => {
       loadData();
       return () => {
-        setIsPlaying(false);
+        setVideoAdvancingSafe(false);
+        setYtPlayPropSafe(false);
         stopNaturalAudio();
       };
-    }, [])
+    }, [setVideoAdvancingSafe, setYtPlayPropSafe])
   );
 
   useEffect(() => {
     sentenceYMap.current = {};
-    syncAnchorRef.current = { videoTime: 0, wallMs: Date.now() };
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
+    syncAnchorRef.current = { videoTime: 0, wallMs: 0 };
+    lastPolledTimeRef.current = 0;
+    stalePollCountRef.current = 0;
+    manualPauseUntilRef.current = 0;
+    seekGraceUntilRef.current = 0;
+    pendingSeekTargetRef.current = null;
+    setVideoAdvancingSafe(false);
+    setYtPlayPropSafe(false);
     setActiveSentenceIdx(-1);
     setActiveWordTokenIdx(-1);
 
@@ -395,85 +675,109 @@ export default function TextsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [selectedText]);
+  }, [selectedText, setVideoAdvancingSafe, setYtPlayPropSafe]);
 
+  // YouTube gerçek zamanını takip et: video ilerlemiyorsa kelime vurgusunu kesinlikle dondur
   useEffect(() => {
-    if (!isYouTubeText || !isPlaying) return;
+    if (!isYouTubeText) return;
 
     const syncTimer = setInterval(async () => {
       try {
         const reqStart = Date.now();
         const t = await playerRef.current?.getCurrentTime?.();
         const rttSec = (Date.now() - reqStart) / 2000;
-        if (typeof t === 'number' && !Number.isNaN(t)) {
+
+        if (typeof t !== 'number' || Number.isNaN(t)) return;
+
+        const pendingTarget = pendingSeekTargetRef.current;
+        if (pendingTarget !== null) {
+          if (Math.abs(t - pendingTarget) <= 2.5) {
+            const prevT = lastPolledTimeRef.current;
+            const movedForward = t > prevT + 0.04 && t - prevT < 3.0;
+            lastPolledTimeRef.current = t;
+
+            if (movedForward) {
+              pendingSeekTargetRef.current = null;
+              seekGraceUntilRef.current = 0;
+              stalePollCountRef.current = 0;
+              syncAnchorRef.current = { videoTime: t + rttSec, wallMs: Date.now() };
+              setVideoAdvancingSafe(true);
+              setYtPlayPropSafe(true);
+            }
+            return;
+          }
+          if (Date.now() > seekGraceUntilRef.current) {
+            pendingSeekTargetRef.current = null;
+          } else {
+            return;
+          }
+        }
+
+        const prevT = lastPolledTimeRef.current;
+        const delta = t - prevT;
+        lastPolledTimeRef.current = t;
+
+        if (delta > 0.03 && delta < 3.0) {
+          stalePollCountRef.current = 0;
           syncAnchorRef.current = {
             videoTime: t + rttSec,
             wallMs: Date.now(),
           };
-          setCurrentTime(t);
-        }
-
-        if (duration <= 0) {
-          const d = await playerRef.current?.getDuration?.();
-          if (typeof d === 'number' && d > 0) setDuration(d);
+          if (!isVideoAdvancingRef.current && Date.now() >= manualPauseUntilRef.current) {
+            setVideoAdvancingSafe(true);
+            setYtPlayPropSafe(true);
+          }
+        } else if (Math.abs(delta) >= 3.0) {
+          stalePollCountRef.current = 0;
+          syncAnchorRef.current = { videoTime: t, wallMs: Date.now() };
+          if (isVideoAdvancingRef.current) {
+            const pos = findPositionForTime(t + SYNC_LEAD_SEC, sentenceTimings);
+            setActiveSentenceIdx(pos.sentIdx);
+            setActiveWordTokenIdx(pos.wordIdx);
+          }
+        } else {
+          stalePollCountRef.current += 1;
+          if (stalePollCountRef.current >= 2 && isVideoAdvancingRef.current) {
+            setVideoAdvancingSafe(false);
+          }
+          if (
+            stalePollCountRef.current >= 4 &&
+            ytPlayPropRef.current &&
+            Date.now() >= seekGraceUntilRef.current
+          ) {
+            setYtPlayPropSafe(false);
+          }
         }
       } catch {
         // Sessiz geç
       }
-    }, 350);
+    }, 300);
 
     return () => clearInterval(syncTimer);
-  }, [isYouTubeText, isPlaying, duration]);
+  }, [isYouTubeText, sentenceTimings, setVideoAdvancingSafe, setYtPlayPropSafe]);
 
+  // 60ms hassas kelime ve cümle takip döngüsü — SADECE video gerçekten akarken çalışır
   useEffect(() => {
-    if (!isYouTubeText || !isPlaying) return;
+    if (!isYouTubeText || !isVideoAdvancing) return;
 
     const tickTimer = setInterval(() => {
       const anchor = syncAnchorRef.current;
       if (anchor.wallMs === 0) return;
 
-      const elapsed = (Date.now() - anchor.wallMs) / 1000;
+      const elapsed = Math.min(0.42, Math.max(0, (Date.now() - anchor.wallMs) / 1000));
       const t = anchor.videoTime + elapsed + SYNC_LEAD_SEC;
+      const { sentIdx, wordIdx } = findPositionForTime(t, sentenceTimings);
 
-      let foundSentIdx = -1;
-      for (let i = 0; i < sentenceTimings.length; i++) {
-        const item = sentenceTimings[i];
-        if (item.start == null || item.end == null) continue;
-        if (t >= item.start - 0.08 && t <= item.end + 0.08) {
-          foundSentIdx = i;
-          break;
-        }
-        if (t >= item.start) {
-          foundSentIdx = i;
-        }
-      }
-
-      let foundWordIdx = -1;
-      if (foundSentIdx >= 0) {
-        const wtMap = sentenceTimings[foundSentIdx].wordTimings;
-        const entries = Object.entries(wtMap);
-        for (let k = 0; k < entries.length; k++) {
-          const tIdx = Number(entries[k][0]);
-          const wt = entries[k][1];
-          if (t >= wt.start && t <= wt.end) {
-            foundWordIdx = tIdx;
-            break;
-          }
-          if (t >= wt.start) {
-            foundWordIdx = tIdx;
-          }
-        }
-      }
-
-      setActiveSentenceIdx((prev) => (prev !== foundSentIdx ? foundSentIdx : prev));
-      setActiveWordTokenIdx((prev) => (prev !== foundWordIdx ? foundWordIdx : prev));
+      setActiveSentenceIdx((prev) => (prev !== sentIdx ? sentIdx : prev));
+      setActiveWordTokenIdx((prev) => (prev !== wordIdx ? wordIdx : prev));
     }, 60);
 
     return () => clearInterval(tickTimer);
-  }, [isYouTubeText, isPlaying, sentenceTimings]);
+  }, [isYouTubeText, isVideoAdvancing, sentenceTimings]);
 
+  // Otomatik sayfa takibi — yalnızca video aktif olarak akarken kaydırır
   useEffect(() => {
-    if (!isYouTubeText || !autoScroll || activeSentenceIdx < 0) return;
+    if (!isYouTubeText || !isVideoAdvancing || activeSentenceIdx < 0) return;
     const targetY = sentenceYMap.current[activeSentenceIdx];
     if (typeof targetY === 'number') {
       scrollViewRef.current?.scrollTo?.({
@@ -481,34 +785,17 @@ export default function TextsScreen() {
         animated: true,
       });
     }
-  }, [activeSentenceIdx, autoScroll, isYouTubeText]);
-
-  const handleSeekRelative = async (deltaSec: number) => {
-    try {
-      const current = (await playerRef.current?.getCurrentTime?.()) ?? currentTime;
-      const maxDur = duration > 0 ? duration : current + 60;
-      const target = Math.max(0, Math.min(maxDur, current + deltaSec));
-      playerRef.current?.seekTo?.(target, true);
-      syncAnchorRef.current = { videoTime: target, wallMs: Date.now() };
-      setCurrentTime(target);
-    } catch {
-      // Sessiz geç
-    }
-  };
-
-  const handleRestartVideo = () => {
-    playerRef.current?.seekTo?.(0, true);
-    syncAnchorRef.current = { videoTime: 0, wallMs: Date.now() };
-    setCurrentTime(0);
-    setActiveSentenceIdx(0);
-    setActiveWordTokenIdx(0);
-    setIsPlaying(true);
-    scrollViewRef.current?.scrollTo?.({ y: 0, animated: true });
-  };
+  }, [activeSentenceIdx, isVideoAdvancing, isYouTubeText]);
 
   const handleAddText = async () => {
     if (!newContent.trim()) {
-      Alert.alert('Eksik İçerik', 'Lütfen kaydetmek istediğin metni yapıştır.');
+      showAlert({
+        title: 'Eksik İçerik',
+        message: 'Lütfen kaydetmek istediğin İngilizce metni yapıştır.',
+        variant: 'info',
+        confirmText: 'Tamam',
+        onConfirm: () => {},
+      });
       return;
     }
 
@@ -533,26 +820,31 @@ export default function TextsScreen() {
   };
 
   const handleDeleteText = (id: string) => {
-    Alert.alert('Metni Sil', 'Bu metni kütüphanenden silmek istiyor musun?', [
-      { text: 'İptal', style: 'cancel' },
-      {
-        text: 'Sil',
-        style: 'destructive',
-        onPress: async () => {
-          const updated = texts.filter((t) => t.id !== id);
-          setTexts(updated);
-          await AsyncStorage.setItem('savedTexts', JSON.stringify(updated));
-        },
+    showAlert({
+      title: 'Metni Sil',
+      message: 'Bu metni kütüphanenden kalıcı olarak silmek istediğine emin misin?',
+      variant: 'danger',
+      icon: 'trash-outline',
+      cancelText: 'Vazgeç',
+      confirmText: 'Evet, Sil',
+      confirmDestructive: true,
+      onConfirm: async () => {
+        const updated = texts.filter((t) => t.id !== id);
+        setTexts(updated);
+        await AsyncStorage.setItem('savedTexts', JSON.stringify(updated));
       },
-    ]);
+    });
   };
 
   const handleWordPress = (rawToken: string, contextSentence: string) => {
     const cleaned = rawToken.replace(/[^a-zA-Z'-]/g, '').trim();
     if (!cleaned || cleaned.length < 2) return;
 
-    if (isYouTubeText && isPlaying) {
-      setIsPlaying(false);
+    if (isYouTubeText && (isVideoAdvancingRef.current || ytPlayPropRef.current)) {
+      manualPauseUntilRef.current = Date.now() + 900;
+      pendingSeekTargetRef.current = null;
+      setVideoAdvancingSafe(false);
+      setYtPlayPropSafe(false);
     }
 
     const lower = cleaned.toLowerCase();
@@ -567,17 +859,34 @@ export default function TextsScreen() {
     });
   };
 
+  // Cümle yanındaki oynat butonuna basınca:
+  // WebView içindeki yama, video PAUSED/ENDED/CUED ise loadVideoById ile siyah ekran olmadan o cümleden başlatır;
+  // zaten oynuyorsa anında seekTo ile kesintisiz atlar.
   const handleSpeakOrSeekSentence = async (idx: number, sKey: string, sentence: string) => {
     const timing = sentenceTimings[idx];
 
     if (isYouTubeText && timing && timing.start != null) {
-      const targetSec = Math.max(0, timing.start);
-      playerRef.current?.seekTo?.(targetSec, true);
+      const targetSec = Math.max(0, timing.start - 0.08);
+      const wordIndices = Object.keys(timing.wordTimings)
+        .map(Number)
+        .sort((a, b) => a - b);
+      const firstWordIdx = wordIndices.length > 0 ? wordIndices[0] : 0;
+
+      manualPauseUntilRef.current = 0;
+      seekGraceUntilRef.current = Date.now() + 2800;
+      pendingSeekTargetRef.current = targetSec;
+      stalePollCountRef.current = 0;
+      lastPolledTimeRef.current = targetSec;
       syncAnchorRef.current = { videoTime: targetSec, wallMs: Date.now() };
-      setCurrentTime(targetSec);
+
       setActiveSentenceIdx(idx);
-      setActiveWordTokenIdx(0);
-      setIsPlaying(true);
+      setActiveWordTokenIdx(firstWordIdx);
+
+      if (!isVideoAdvancingRef.current) {
+        setVideoAdvancingSafe(false);
+      }
+
+      playerRef.current?.seekTo?.(targetSec, true);
       return;
     }
 
@@ -642,7 +951,10 @@ export default function TextsScreen() {
             <View style={styles.readerHeader}>
               <TouchableOpacity
                 onPress={() => {
-                  setIsPlaying(false);
+                  manualPauseUntilRef.current = Date.now() + 900;
+                  pendingSeekTargetRef.current = null;
+                  setVideoAdvancingSafe(false);
+                  setYtPlayPropSafe(false);
                   stopNaturalAudio();
                   setSelectedText(null);
                   setOpenSentenceKeys({});
@@ -675,120 +987,13 @@ export default function TextsScreen() {
             {isYouTubeText && selectedText.videoId ? (
               <View style={styles.youtubeWrapper}>
                 <View style={styles.youtubeFrame}>
-                  <YoutubePlayerView
-                    ref={playerRef}
-                    height={196}
-                    play={isPlaying}
+                  <MemoYoutubePlayer
+                    playerRef={playerRef}
                     videoId={selectedText.videoId}
-                    webViewProps={{
-                      mediaPlaybackRequiresUserAction: false,
-                      allowsInlineMediaPlayback: true,
-                      sharedCookiesEnabled: true,
-                      thirdPartyCookiesEnabled: true,
-                    }}
-                    webViewStyle={{ opacity: 0.99 }}
-                    initialPlayerParams={{
-                      controls: true,
-                      modestbranding: true,
-                      rel: false,
-                    }}
-                    onReady={() => {
-                      playerRef.current
-                        ?.getDuration?.()
-                        .then((d: number) => {
-                          if (typeof d === 'number' && d > 0) setDuration(d);
-                        })
-                        .catch(() => {});
-                    }}
-                    onChangeState={(state: string) => {
-                      if (state === 'playing') {
-                        playerRef.current
-                          ?.getCurrentTime?.()
-                          .then((t: number) => {
-                            if (typeof t === 'number' && !Number.isNaN(t)) {
-                              syncAnchorRef.current = { videoTime: t, wallMs: Date.now() };
-                              setCurrentTime(t);
-                            }
-                          })
-                          .catch(() => {});
-                        setIsPlaying(true);
-                      } else if (state === 'paused' || state === 'ended') {
-                        setIsPlaying(false);
-                      }
-                    }}
+                    play={ytPlayProp}
+                    onChangeState={handlePlayerStateChange}
                   />
                 </View>
-
-                <BlurView intensity={45} tint="dark" style={styles.controlBar}>
-                  <TouchableOpacity
-                    style={styles.ctrlBtn}
-                    onPress={handleRestartVideo}
-                    activeOpacity={0.75}
-                  >
-                    <Ionicons name="play-skip-back" size={17} color="#E2E8F0" />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.ctrlBtn}
-                    onPress={() => handleSeekRelative(-5)}
-                    activeOpacity={0.75}
-                  >
-                    <Ionicons name="play-back" size={16} color="#E2E8F0" />
-                    <Text style={styles.ctrlSubText}>5s</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.playPauseBtn}
-                    onPress={() => {
-                      setIsPlaying((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          syncAnchorRef.current = {
-                            videoTime: currentTime,
-                            wallMs: Date.now(),
-                          };
-                        }
-                        return next;
-                      });
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons
-                      name={isPlaying ? 'pause' : 'play'}
-                      size={20}
-                      color="#130B29"
-                    />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.ctrlBtn}
-                    onPress={() => handleSeekRelative(5)}
-                    activeOpacity={0.75}
-                  >
-                    <Ionicons name="play-forward" size={16} color="#E2E8F0" />
-                    <Text style={styles.ctrlSubText}>5s</Text>
-                  </TouchableOpacity>
-
-                  <Text style={styles.timeText}>
-                    {formatSeconds(currentTime)}
-                    {duration > 0 ? ` / ${formatSeconds(duration)}` : ''}
-                  </Text>
-
-                  <TouchableOpacity
-                    style={[
-                      styles.autoScrollBtn,
-                      autoScroll && styles.autoScrollBtnActive,
-                    ]}
-                    onPress={() => setAutoScroll((prev) => !prev)}
-                    activeOpacity={0.75}
-                  >
-                    <Ionicons
-                      name="locate"
-                      size={15}
-                      color={autoScroll ? '#130B29' : '#94A3B8'}
-                    />
-                  </TouchableOpacity>
-                </BlurView>
               </View>
             ) : null}
 
@@ -1059,6 +1264,19 @@ export default function TextsScreen() {
               </BlurView>
             </View>
           </Modal>
+
+          <LexifyAlertModal
+            visible={alertState.visible}
+            title={alertState.title}
+            message={alertState.message}
+            variant={alertState.variant}
+            icon={alertState.icon}
+            confirmText={alertState.confirmText}
+            cancelText={alertState.cancelText}
+            confirmDestructive={alertState.confirmDestructive}
+            onConfirm={alertState.onConfirm}
+            onCancel={alertState.onCancel}
+          />
         </SafeAreaView>
       </LinearGradient>
     </ImageBackground>
@@ -1145,7 +1363,7 @@ const styles = StyleSheet.create({
   },
   fontBtnText: { color: '#FEF08A', fontSize: 13, fontWeight: 'bold' },
 
-  // YOUTUBE PLAYER + CONTROLS
+  // YOUTUBE PLAYER
   youtubeWrapper: {
     paddingHorizontal: 18,
     marginBottom: 10,
@@ -1156,54 +1374,6 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: 'rgba(45, 212, 191, 0.45)',
     backgroundColor: '#000',
-  },
-  controlBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 16,
-    backgroundColor: 'rgba(30, 15, 50, 0.65)',
-    borderWidth: 1,
-    borderColor: 'rgba(196, 181, 253, 0.25)',
-    overflow: 'hidden',
-  },
-  ctrlBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  ctrlSubText: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
-  playPauseBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#2DD4BF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  timeText: {
-    color: '#E2E8F0',
-    fontSize: 12,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  autoScrollBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  autoScrollBtnActive: {
-    backgroundColor: '#2DD4BF',
   },
 
   readerHintBar: {
