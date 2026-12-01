@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -14,6 +14,14 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
+import { useEvent, useEventListener } from 'expo';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useIsFocused } from '@react-navigation/native';
+import {
+  type UniversalVideoData,
+  normalizeVocabularyPhrase,
+  splitVideoSentences,
+} from '../utils/universalVideoPlayer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import WordLookupModal from '../components/WordLookupModal';
 import LexifyAlertModal, { LexifyAlertVariant } from '../components/LexifyAlertModal';
@@ -51,6 +59,8 @@ interface WordItem {
   source_video_id?: string | null;
   clip_start?: number | null;
   clip_end?: number | null;
+  seviye_tahmini?: boolean;
+  universalClip?: { start: number; end: number };
 }
 
 interface CustomAlertState {
@@ -128,8 +138,86 @@ const CATEGORY_CONFIG: {
   },
 ];
 
+type UniversalClip = { key: string; url: string; start: number; end: number };
+
+// Only mounted when the user requests original web video context audio.
+function UniversalContextPlayback({ clip, onFinish }: {
+  clip: UniversalClip;
+  onFinish: (key: string, failed?: boolean) => void;
+}) {
+  const started = useRef(false);
+  const entered = useRef(false);
+  const finished = useRef(false);
+  const player = useVideoPlayer(clip.url, instance => {
+    instance.loop = false;
+    instance.muted = false;
+    instance.volume = 1;
+    instance.timeUpdateEventInterval = 0.05;
+    instance.staysActiveInBackground = false;
+  });
+  const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const finish = useCallback((failed = false) => {
+    if (finished.current) return;
+    finished.current = true;
+    player.pause();
+    onFinish(clip.key, failed);
+  }, [player, clip.key, onFinish]);
+
+  useEffect(() => {
+    if (status === 'error') {
+      finish(true);
+    } else if (status === 'readyToPlay' && !started.current) {
+      started.current = true;
+      player.currentTime = clip.start;
+      player.play();
+    }
+  }, [status, player, clip.start, finish]);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      if (!entered.current) finish(true);
+    }, 20000);
+    return () => clearTimeout(timeout);
+  }, [finish]);
+
+  useEventListener(player, 'timeUpdate', ({ currentTime }) => {
+    if (finished.current || !started.current) return;
+    if (!entered.current) {
+      if (currentTime >= clip.start - 0.15 && currentTime < clip.end) {
+        entered.current = true;
+      } else {
+        return;
+      }
+    }
+    if (currentTime >= clip.end) finish();
+  });
+  useEventListener(player, 'playToEnd', () => finish(!entered.current));
+
+  // A tiny attached view also supports platforms that need a video surface.
+  // It is not an extra player interface and has no interactive controls.
+  return <View pointerEvents="none" style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}>
+    <VideoView player={player} nativeControls={false} style={{ width: 1, height: 1 }} />
+  </View>;
+}
+
+function getUniversalContextClip(item: WordItem, videoData: UniversalVideoData) {
+  const context = normalizeVocabularyPhrase(item.baglam || '');
+  if (!context) return undefined;
+  const segments = splitVideoSentences(videoData.segments || []);
+  const segment = segments.find(s => normalizeVocabularyPhrase(s.text) === context);
+  if (!segment || !Number.isFinite(segment.start) || !Number.isFinite(segment.end) ||
+      segment.start < 0 || segment.end <= segment.start) return undefined;
+  return { start: segment.start, end: segment.end };
+}
+
 export default function ResultScreen({ route, navigation }: any) {
-  const { contentType, content } = route?.params || {};
+  const { contentType, content, videoData: routeVideoData } = route?.params || {};
+  const isUniversalVideo = contentType === 'universal_video';
+  const videoData = isUniversalVideo ? routeVideoData as UniversalVideoData | undefined : undefined;
+  const isFocused = useIsFocused();
+  const [universalClip, setUniversalClip] = useState<UniversalClip | null>(null);
+  const universalClipRef = useRef<UniversalClip | null>(null);
+  const audioGeneration = useRef(0);
   const [words, setWords] = useState<WordItem[]>([]);
   const [activeView, setActiveView] = useState<ActiveView>('hub');
   const [saved, setSaved] = useState<string[]>([]);
@@ -176,6 +264,39 @@ export default function ResultScreen({ route, navigation }: any) {
     [closeAlert]
   );
 
+  const stopUniversalContext = useCallback(() => {
+    audioGeneration.current += 1;
+    universalClipRef.current = null;
+    setUniversalClip(null);
+    setPlayingAudioKey(null);
+  }, []);
+
+  const finishUniversalContext = useCallback((key: string, failed = false) => {
+    if (universalClipRef.current?.key !== key) return;
+    stopUniversalContext();
+    if (failed) showAlert({
+      title: 'Video Sesi Oynatılamadı',
+      message: 'Orijinal bağlam sesi açılamadı. Kaynak bağlantısını kontrol et.',
+      variant: 'info',
+      confirmText: 'Tamam',
+      onConfirm: () => {},
+    });
+  }, [stopUniversalContext, showAlert]);
+
+  useEffect(() => {
+    if (isUniversalVideo && !isFocused) {
+      stopUniversalContext();
+      stopNaturalAudio();
+    }
+  }, [isUniversalVideo, isFocused, stopUniversalContext]);
+
+  useEffect(() => {
+    if (isUniversalVideo && lookupTarget) {
+      stopUniversalContext();
+      stopNaturalAudio();
+    }
+  }, [isUniversalVideo, lookupTarget, stopUniversalContext]);
+
   useEffect(() => {
     analyzeContent();
     return () => {
@@ -197,7 +318,7 @@ export default function ResultScreen({ route, navigation }: any) {
           prefetchNaturalAudio({ text: item.kelime, accent: 'en-GB' }),
         ]);
         if (cancelled) break;
-        if (item.baglam) {
+        if (item.baglam && !isUniversalVideo) {
           await prefetchNaturalAudio({
             text: item.baglam,
             accent: 'en-US',
@@ -212,7 +333,7 @@ export default function ResultScreen({ route, navigation }: any) {
     return () => {
       cancelled = true;
     };
-  }, [words.length]);
+  }, [words.length, isUniversalVideo]);
 
   const categorized = useMemo(() => {
     const map: Record<EntryCategory, WordItem[]> = {
@@ -233,6 +354,8 @@ export default function ResultScreen({ route, navigation }: any) {
       closeAlert();
       return;
     }
+
+    if (isUniversalVideo) stopUniversalContext();
 
     // Kategori ekranındaysak uyarısız 3 butonlu Analiz Sonucu ekranına dön
     if (activeView !== 'hub') {
@@ -273,6 +396,8 @@ export default function ResultScreen({ route, navigation }: any) {
     allSaved,
     navigation,
     showAlert,
+    isUniversalVideo,
+    stopUniversalContext,
   ]);
 
   // Android fiziksel geri tuşunu da aynı mantığa bağla
@@ -348,6 +473,11 @@ export default function ResultScreen({ route, navigation }: any) {
     startSec?: number | null,
     endSec?: number | null
   ) => {
+    if (isUniversalVideo) {
+      stopUniversalContext();
+      stopNaturalAudio();
+    }
+    const generation = audioGeneration.current;
     if (key) setPlayingAudioKey(key);
     try {
       await playNaturalAudio({
@@ -358,8 +488,35 @@ export default function ResultScreen({ route, navigation }: any) {
         endSec: endSec ?? null,
       });
     } finally {
-      if (key) setPlayingAudioKey(null);
+      if (key && (!isUniversalVideo || generation === audioGeneration.current)) {
+        setPlayingAudioKey(null);
+      }
     }
+  };
+
+  const speakContext = (item: WordItem, key: string) => {
+    if (!isUniversalVideo) {
+      void speakText(item.baglam, 'en-US', key, item.source_video_id, item.clip_start, item.clip_end);
+      return;
+    }
+    if (universalClipRef.current?.key === key) {
+      stopUniversalContext();
+      return;
+    }
+    stopUniversalContext();
+    stopNaturalAudio();
+    if (!videoData?.video_url || !item.universalClip) {
+      showAlert({
+        title: 'Orijinal Ses Bulunamadı',
+        message: 'Bu bağlamın video zaman aralığı eşleştirilemedi.',
+        variant: 'info', confirmText: 'Tamam', onConfirm: () => {},
+      });
+      return;
+    }
+    const clip = { key, url: videoData.video_url, ...item.universalClip };
+    universalClipRef.current = clip;
+    setPlayingAudioKey(key);
+    setUniversalClip(clip);
   };
 
   const generateExampleForWord = async (item: WordItem) => {
@@ -421,6 +578,49 @@ export default function ResultScreen({ route, navigation }: any) {
     try {
       const token = await AsyncStorage.getItem('userToken');
       const level = (await AsyncStorage.getItem('userLevel')) || 'B1';
+
+      // The universal API already analyzed the video and saved it to Metinlerim.
+      // Never send the URL back through the existing article/YouTube analyzer.
+      if (isUniversalVideo) {
+        if (!videoData?.video_url || !videoData.basarili) {
+          setErrorMessage('Video analiz verisi bulunamadı.');
+          return;
+        }
+        if (videoData.language_analysis_success !== true) {
+          setErrorMessage(videoData.language_analysis_error || 'Bu video için dil analizi bulunmuyor. Videoyu yeniden analiz et.');
+          return;
+        }
+        const savedRes = await fetch(`${API_URL}/api/contextual-words/`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!savedRes.ok) {
+          setErrorMessage('Sözlüğündeki mevcut ifadeler kontrol edilemedi.');
+          return;
+        }
+        const savedList = await savedRes.json();
+        if (!Array.isArray(savedList)) throw new Error('Sözlük verisi geçersiz.');
+        const existingWords = new Set(savedList.map((w: any) => normalizeVocabularyPhrase(w.word || '')));
+        const seen = new Set<string>();
+        const newWords: WordItem[] = [];
+        for (const raw of videoData.bulunan_kelimeler || []) {
+          const key = normalizeVocabularyPhrase(raw.kelime || '');
+          if (!key || existingWords.has(key) || seen.has(key)) continue;
+          seen.add(key);
+          const item: WordItem = {
+            ...raw,
+            turkce_ceviri: raw.turkce_ceviri || '',
+            ingilizce_tanim: raw.ingilizce_tanim || '',
+            baglam: raw.baglam || '',
+            source_video_id: null,
+            clip_start: null,
+            clip_end: null,
+          };
+          item.universalClip = getUniversalContextClip(item, videoData);
+          newWords.push(item);
+        }
+        setWords(newWords);
+        return;
+      }
 
       const bodyData =
         contentType === 'link'
@@ -864,7 +1064,7 @@ export default function ResultScreen({ route, navigation }: any) {
                             <View style={styles.wordTitleRow}>
                               <Text style={styles.wordTitle}>{item.kelime}</Text>
                               <View style={styles.levelBadge}>
-                                <Text style={styles.levelBadgeText}>{item.seviye || 'B2'}</Text>
+                                <Text style={styles.levelBadgeText}>{item.seviye || 'B2'}{isUniversalVideo && item.seviye_tahmini ? '*' : ''}</Text>
                               </View>
                               {item.tur ? (
                                 <View style={styles.posBadge}>
@@ -939,19 +1139,12 @@ export default function ResultScreen({ route, navigation }: any) {
                               <Text style={styles.contextLabel}>Bağlam</Text>
                               <TouchableOpacity
                                 style={styles.sentenceSpeakBtn}
-                                onPress={() =>
-                                  speakText(
-                                    item.baglam,
-                                    'en-US',
-                                    `ctx-${cardKey}`,
-                                    item.source_video_id,
-                                    item.clip_start,
-                                    item.clip_end
-                                  )
-                                }
+                                onPress={() => speakContext(item, `ctx-${cardKey}`)}
                                 activeOpacity={0.7}
                               >
-                                {playingAudioKey === `ctx-${cardKey}` ? (
+                                {isUniversalVideo ? (
+                                  <Ionicons name={playingAudioKey === `ctx-${cardKey}` ? 'pause' : 'play'} size={16} color="#FEF08A" />
+                                ) : playingAudioKey === `ctx-${cardKey}` ? (
                                   <ActivityIndicator
                                     size="small"
                                     color="#FEF08A"
@@ -1125,7 +1318,13 @@ export default function ResultScreen({ route, navigation }: any) {
                       style={styles.primaryButton}
                       onPress={
                         activeCategoryAllSaved
-                          ? () => setActiveView('hub')
+                          ? () => {
+                              if (isUniversalVideo) {
+                                stopUniversalContext();
+                                stopNaturalAudio();
+                              }
+                              setActiveView('hub');
+                            }
                           : () => saveBatch(activeCategoryItems)
                       }
                       disabled={isSavingAll}
@@ -1153,6 +1352,14 @@ export default function ResultScreen({ route, navigation }: any) {
                 </>
               )}
             </>
+          )}
+
+          {isUniversalVideo && universalClip && (
+            <UniversalContextPlayback
+              key={universalClip.key}
+              clip={universalClip}
+              onFinish={finishUniversalContext}
+            />
           )}
 
           <WordLookupModal

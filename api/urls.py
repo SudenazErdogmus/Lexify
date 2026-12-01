@@ -178,4 +178,14 @@ urlpatterns = [
         SpeechToTextView.as_view(),
         name='practice_transcribe',
     ),
+
+    # ==================================================
+    # UNIVERSAL VIDEO
+    # Mevcut YouTube sisteminden bağımsız API
+    # ==================================================
+
+    path(
+        'universal-video/',
+        include('api.universal_video_urls'),
+    ),
 ]

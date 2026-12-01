@@ -26,6 +26,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
+import { loadUniversalVideo, removeUniversalVideoPayload } from '../utils/universalVideoLibrary';
 
 import YoutubePlayer from 'react-native-youtube-iframe';
 
@@ -41,6 +42,7 @@ import {
   prefetchNaturalAudio,
 } from '../utils/audioPlayer';
 
+
 const YoutubePlayerView = YoutubePlayer as any;
 
 const API_URL = 'http://192.168.1.107:8000';
@@ -53,6 +55,7 @@ const SPLIT_MARKER = '\uE001';
 const SYNC_LEAD_SEC = 0.38;
 
 const TEXTS_STORAGE_KEY = 'savedTexts';
+
 const LIBRARY_STORAGE_KEY = 'lexify_text_library_v1';
 
 const YOUTUBE_WEBVIEW_STYLE = {
@@ -65,14 +68,17 @@ const YOUTUBE_INITIAL_PARAMS = {
   rel: false,
 };
 
+
 // ======================================================
-// YOUTUBE OYNATICI SİSTEMİ
+// MEVCUT YOUTUBE OYNATICI SİSTEMİ
 // ======================================================
 
 function buildPlayerPatchScript(
   fallbackVideoId: string
 ): string {
-  const safeId = JSON.stringify(fallbackVideoId || '');
+  const safeId = JSON.stringify(
+    fallbackVideoId || ''
+  );
 
   return `
     (function() {
@@ -186,6 +192,7 @@ function buildPlayerPatchScript(
   `;
 }
 
+
 const MemoYoutubePlayer = React.memo(
   ({
     playerRef,
@@ -226,6 +233,7 @@ const MemoYoutubePlayer = React.memo(
   }
 );
 
+
 // ======================================================
 // VERİ TİPLERİ
 // ======================================================
@@ -236,6 +244,7 @@ interface TranscriptSegment {
   end: number;
 }
 
+
 interface SavedText {
   id: string;
   title: string;
@@ -244,7 +253,11 @@ interface SavedText {
   date: string;
   videoId?: string | null;
   segments?: TranscriptSegment[];
+  sourceType?: string;
+  sourceUrl?: string;
+  universalVideoKey?: string;
 }
+
 
 interface TextFolder {
   id: string;
@@ -252,35 +265,58 @@ interface TextFolder {
   createdAt: string;
 }
 
+
 interface TextOrganization {
   customTitle?: string;
   folderId?: string | null;
 }
+
 
 interface LibraryData {
   folders: TextFolder[];
   organization: Record<string, TextOrganization>;
 }
 
+
 type LibraryDialog =
-  | { kind: 'createFolder' }
-  | { kind: 'renameFolder'; folderId: string }
-  | { kind: 'renameText'; textId: string }
-  | { kind: 'textMenu'; textId: string }
-  | { kind: 'folderMenu'; folderId: string }
-  | { kind: 'moveText'; textId: string }
+  | {
+      kind: 'createFolder';
+    }
+  | {
+      kind: 'renameFolder';
+      folderId: string;
+    }
+  | {
+      kind: 'renameText';
+      textId: string;
+    }
+  | {
+      kind: 'textMenu';
+      textId: string;
+    }
+  | {
+      kind: 'folderMenu';
+      folderId: string;
+    }
+  | {
+      kind: 'moveText';
+      textId: string;
+    }
   | null;
+
 
 interface WordTiming {
   start: number;
   end: number;
 }
 
+
 interface SentenceTiming {
   start: number | null;
   end: number | null;
   wordTimings: Record<number, WordTiming>;
 }
+
 
 interface CustomAlertState {
   visible: boolean;
@@ -295,6 +331,7 @@ interface CustomAlertState {
   onCancel?: () => void;
 }
 
+
 // ======================================================
 // KÜTÜPHANE YARDIMCI FONKSİYONLARI
 // ======================================================
@@ -306,12 +343,14 @@ function createEmptyLibrary(): LibraryData {
   };
 }
 
+
 function createLibraryId(prefix: string): string {
   return (
     `${prefix}-${Date.now()}-` +
     Math.random().toString(36).slice(2, 10)
   );
 }
+
 
 function parseLibraryData(
   raw: string | null
@@ -346,6 +385,7 @@ function parseLibraryData(
   };
 }
 
+
 function parseSavedTexts(
   raw: string | null
 ): SavedText[] {
@@ -356,11 +396,14 @@ function parseSavedTexts(
   const parsed = JSON.parse(raw);
 
   if (!Array.isArray(parsed)) {
-    throw new Error('Kayıtlı metin verisi geçersiz.');
+    throw new Error(
+      'Kayıtlı metin verisi geçersiz.'
+    );
   }
 
   return parsed;
 }
+
 
 function getTextDisplayName(
   item: SavedText,
@@ -385,6 +428,7 @@ function getTextDisplayName(
     : 'İsimsiz Metin';
 }
 
+
 function getTextFolderId(
   textId: string,
   library: LibraryData
@@ -403,8 +447,9 @@ function getTextFolderId(
   return exists ? folderId : null;
 }
 
+
 // ======================================================
-// CÜMLE BÖLME SİSTEMİ
+// MEVCUT CÜMLE BÖLME SİSTEMİ
 // ======================================================
 
 function splitIntoSentences(
@@ -454,8 +499,9 @@ function splitIntoSentences(
     .filter(Boolean);
 }
 
+
 // ======================================================
-// YOUTUBE KELİME ZAMANLAMALARI
+// MEVCUT YOUTUBE KELİME ZAMANLAMALARI
 // ======================================================
 
 function distributeWordTimings(
@@ -510,8 +556,10 @@ function distributeWordTimings(
 
   wordEntries.forEach((entry) => {
     const dur =
-      (entry.weight / Math.max(totalWeight, 1)) *
-      totalDur;
+      (
+        entry.weight /
+        Math.max(totalWeight, 1)
+      ) * totalDur;
 
     map[entry.tIdx] = {
       start: cur,
@@ -523,6 +571,7 @@ function distributeWordTimings(
 
   return map;
 }
+
 
 function buildSentenceTimings(
   sentences: string[],
@@ -542,7 +591,8 @@ function buildSentenceTimings(
 
   const clampedSegments = segments.map(
     (seg, idx) => {
-      const segStart = Number(seg.start) || 0;
+      const segStart =
+        Number(seg.start) || 0;
 
       const rawEnd = Math.max(
         segStart + 0.18,
@@ -553,17 +603,24 @@ function buildSentenceTimings(
 
       if (idx + 1 < segments.length) {
         const nextStart =
-          Number(segments[idx + 1].start) || 0;
+          Number(segments[idx + 1].start) ||
+          0;
 
         if (nextStart > segStart + 0.05) {
-          segEnd = Math.min(rawEnd, nextStart);
+          segEnd = Math.min(
+            rawEnd,
+            nextStart
+          );
         }
       }
 
       return {
         text: seg.text || '',
         start: segStart,
-        end: Math.max(segStart + 0.12, segEnd),
+        end: Math.max(
+          segStart + 0.12,
+          segEnd
+        ),
       };
     }
   );
@@ -630,8 +687,10 @@ function buildSentenceTimings(
 
     segWords.forEach((tok, wIdx) => {
       const wDur =
-        (weights[wIdx] / Math.max(totalW, 1)) *
-        effectiveDur;
+        (
+          weights[wIdx] /
+          Math.max(totalW, 1)
+        ) * effectiveDur;
 
       flatTokens.push({
         tok,
@@ -652,7 +711,10 @@ function buildSentenceTimings(
     }));
   }
 
-  const wordsOnly = flatTokens.map((x) => x.tok);
+  const wordsOnly = flatTokens.map(
+    (x) => x.tok
+  );
+
   const m = wordsOnly.length;
 
   let cursor = 0;
@@ -673,8 +735,9 @@ function buildSentenceTimings(
       }
 
       const subwords =
-        tok.toLowerCase().match(/[a-z0-9']+/g) ||
-        [];
+        tok
+          .toLowerCase()
+          .match(/[a-z0-9']+/g) || [];
 
       if (subwords.length > 0) {
         tokenSubwords.push({
@@ -716,7 +779,10 @@ function buildSentenceTimings(
       let matched = true;
 
       for (let j = 0; j < n; j++) {
-        if (wordsOnly[i + j] !== targetTokens[j]) {
+        if (
+          wordsOnly[i + j] !==
+          targetTokens[j]
+        ) {
           matched = false;
           break;
         }
@@ -752,8 +818,11 @@ function buildSentenceTimings(
           }
         );
 
-        const startSec = flatTokens[i].wStart;
-        const endSec = flatTokens[i + n - 1].wEnd;
+        const startSec =
+          flatTokens[i].wStart;
+
+        const endSec =
+          flatTokens[i + n - 1].wEnd;
 
         cursor = i + n;
 
@@ -765,12 +834,20 @@ function buildSentenceTimings(
       }
     }
 
-    const targetSet = new Set(targetTokens);
+    const targetSet = new Set(
+      targetTokens
+    );
 
     let bestScore = 0;
-    let bestRange: [number, number] | null = null;
 
-    const win = Math.min(n, m - searchFrom);
+    let bestRange:
+      | [number, number]
+      | null = null;
+
+    const win = Math.min(
+      n,
+      m - searchFrom
+    );
 
     if (win > 0) {
       for (
@@ -791,7 +868,8 @@ function buildSentenceTimings(
         });
 
         const score =
-          common / Math.max(targetSet.size, 1);
+          common /
+          Math.max(targetSet.size, 1);
 
         if (score > bestScore) {
           bestScore = score;
@@ -804,7 +882,10 @@ function buildSentenceTimings(
       }
     }
 
-    if (bestRange && bestScore >= 0.65) {
+    if (
+      bestRange &&
+      bestScore >= 0.65
+    ) {
       const startSec =
         flatTokens[bestRange[0]].wStart;
 
@@ -832,6 +913,7 @@ function buildSentenceTimings(
     };
   });
 }
+
 
 function findPositionForTime(
   t: number,
@@ -867,10 +949,14 @@ function findPositionForTime(
 
   if (foundSentIdx >= 0) {
     const wtMap =
-      sentenceTimings[foundSentIdx].wordTimings;
+      sentenceTimings[foundSentIdx]
+        .wordTimings;
 
-    const entries = Object.entries(wtMap).sort(
-      (a, b) => Number(a[0]) - Number(b[0])
+    const entries = Object.entries(
+      wtMap
+    ).sort(
+      (a, b) =>
+        Number(a[0]) - Number(b[0])
     );
 
     for (
@@ -878,7 +964,10 @@ function findPositionForTime(
       k < entries.length;
       k++
     ) {
-      const tIdx = Number(entries[k][0]);
+      const tIdx = Number(
+        entries[k][0]
+      );
+
       const wt = entries[k][1];
 
       if (t >= wt.start) {
@@ -892,7 +981,9 @@ function findPositionForTime(
       foundWordIdx === -1 &&
       entries.length > 0
     ) {
-      foundWordIdx = Number(entries[0][0]);
+      foundWordIdx = Number(
+        entries[0][0]
+      );
     }
   }
 
@@ -902,11 +993,12 @@ function findPositionForTime(
   };
 }
 
+
 // ======================================================
 // ANA EKRAN
 // ======================================================
 
-export default function TextsScreen() {
+export default function TextsScreen({ navigation }: any) {
   const [texts, setTexts] =
     useState<SavedText[]>([]);
 
@@ -919,10 +1011,13 @@ export default function TextsScreen() {
   const [fontSize, setFontSize] =
     useState(17);
 
-  // KÜTÜPHANE VE KLASÖRLER
+
+  // KÜTÜPHANE VE KLASÖR DURUMLARI
 
   const [library, setLibrary] =
-    useState<LibraryData>(createEmptyLibrary);
+    useState<LibraryData>(
+      createEmptyLibrary
+    );
 
   const libraryRef = useRef<LibraryData>(
     createEmptyLibrary()
@@ -934,7 +1029,8 @@ export default function TextsScreen() {
   const [libraryBusy, setLibraryBusy] =
     useState(false);
 
-  const libraryLockRef = useRef(false);
+  const libraryLockRef =
+    useRef(false);
 
   const [activeFolderId, setActiveFolderId] =
     useState<string | null>(null);
@@ -947,6 +1043,7 @@ export default function TextsScreen() {
 
   const [dialogError, setDialogError] =
     useState('');
+
 
   // YENİ METİN EKLEME
 
@@ -962,7 +1059,8 @@ export default function TextsScreen() {
   const [addTextError, setAddTextError] =
     useState('');
 
-  // ÖZEL LEXIFY UYARI PANELİ
+
+  // ÖZEL LEXIFY UYARI MODALI
 
   const [alertState, setAlertState] =
     useState<CustomAlertState>({
@@ -1004,7 +1102,8 @@ export default function TextsScreen() {
     [closeAlert]
   );
 
-  // CÜMLE ÇEVİRİLERİ
+
+  // MEVCUT CÜMLE ÇEVİRİ VE SES DURUMLARI
 
   const [
     sentenceTranslations,
@@ -1021,62 +1120,13 @@ export default function TextsScreen() {
     setLoadingSentenceKeys,
   ] = useState<Record<string, boolean>>({});
 
-  // ====================================================
-  // YENİ: DOĞAL SESLENDİRME KELİME TAKİBİ
-  // ====================================================
-
   const [
     playingSentenceKey,
     setPlayingSentenceKey,
   ] = useState<string | null>(null);
 
-  const [
-    naturalActiveSentenceIdx,
-    setNaturalActiveSentenceIdx,
-  ] = useState(-1);
 
-  const [
-    naturalActiveWordTokenIdx,
-    setNaturalActiveWordTokenIdx,
-  ] = useState(-1);
-
-  const [
-    isNaturalAudioPlaying,
-    setIsNaturalAudioPlaying,
-  ] = useState(false);
-
-  const naturalRequestRef = useRef(0);
-
-  const naturalSentenceKeyRef =
-    useRef<string | null>(null);
-
-  const naturalWordRef = useRef(-1);
-
-  const resetNaturalTracking = useCallback(() => {
-    naturalRequestRef.current += 1;
-
-    naturalSentenceKeyRef.current = null;
-
-    naturalWordRef.current = -1;
-
-    setPlayingSentenceKey(null);
-
-    setNaturalActiveSentenceIdx(-1);
-
-    setNaturalActiveWordTokenIdx(-1);
-
-    setIsNaturalAudioPlaying(false);
-  }, []);
-
-  const stopReaderAudio = useCallback(() => {
-    resetNaturalTracking();
-
-    void stopNaturalAudio();
-  }, [resetNaturalTracking]);
-
-  // ====================================================
   // MEVCUT YOUTUBE DURUMLARI
-  // ====================================================
 
   const playerRef = useRef<any>(null);
 
@@ -1094,20 +1144,26 @@ export default function TextsScreen() {
     wallMs: 0,
   });
 
-  const ytPlayPropRef = useRef(false);
+  const ytPlayPropRef =
+    useRef(false);
 
-  const isVideoAdvancingRef = useRef(false);
+  const isVideoAdvancingRef =
+    useRef(false);
 
-  const manualPauseUntilRef = useRef(0);
+  const manualPauseUntilRef =
+    useRef(0);
 
-  const seekGraceUntilRef = useRef(0);
+  const seekGraceUntilRef =
+    useRef(0);
 
   const pendingSeekTargetRef =
     useRef<number | null>(null);
 
-  const lastPolledTimeRef = useRef(0);
+  const lastPolledTimeRef =
+    useRef(0);
 
-  const stalePollCountRef = useRef(0);
+  const stalePollCountRef =
+    useRef(0);
 
   const [ytPlayProp, setYtPlayProp] =
     useState(false);
@@ -1127,23 +1183,30 @@ export default function TextsScreen() {
     setActiveWordTokenIdx,
   ] = useState<number>(-1);
 
+
   const setYtPlayPropSafe = useCallback(
     (next: boolean) => {
       ytPlayPropRef.current = next;
+
       setYtPlayProp(next);
     },
     []
   );
 
-  const setVideoAdvancingSafe = useCallback(
-    (next: boolean) => {
-      isVideoAdvancingRef.current = next;
-      setIsVideoAdvancing(next);
-    },
-    []
-  );
 
-  // KELİME ANLAMI MODALI
+  const setVideoAdvancingSafe =
+    useCallback(
+      (next: boolean) => {
+        isVideoAdvancingRef.current =
+          next;
+
+        setIsVideoAdvancing(next);
+      },
+      []
+    );
+
+
+  // MEVCUT KELİME ANLAMI MODALI
 
   const [lookupTarget, setLookupTarget] =
     useState<{
@@ -1154,7 +1217,10 @@ export default function TextsScreen() {
       definition?: string;
     } | null>(null);
 
-  const isYouTubeText = !!selectedText?.videoId;
+
+  const isYouTubeText =
+    !!selectedText?.videoId;
+
 
   const sentences = useMemo(
     () =>
@@ -1163,6 +1229,7 @@ export default function TextsScreen() {
       ),
     [selectedText?.content]
   );
+
 
   const sentenceTimings = useMemo(
     () =>
@@ -1176,6 +1243,7 @@ export default function TextsScreen() {
     ]
   );
 
+
   // KÜTÜPHANE GÖRÜNÜMLERİ
 
   const activeFolder = useMemo(
@@ -1187,6 +1255,7 @@ export default function TextsScreen() {
     [library.folders, activeFolderId]
   );
 
+
   const visibleTexts = useMemo(
     () =>
       texts.filter(
@@ -1194,13 +1263,21 @@ export default function TextsScreen() {
           getTextFolderId(
             item.id,
             library
-          ) === (activeFolder?.id || null)
+          ) === (
+            activeFolder?.id || null
+          )
       ),
-    [texts, library, activeFolder]
+    [
+      texts,
+      library,
+      activeFolder,
+    ]
   );
 
+
   const folderCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
+    const counts: Record<string, number> =
+      {};
 
     texts.forEach((item) => {
       const folderId = getTextFolderId(
@@ -1216,6 +1293,7 @@ export default function TextsScreen() {
 
     return counts;
   }, [texts, library]);
+
 
   const dialogText = useMemo(() => {
     if (
@@ -1233,6 +1311,7 @@ export default function TextsScreen() {
     );
   }, [libraryDialog, texts]);
 
+
   const dialogFolder = useMemo(() => {
     if (
       !libraryDialog ||
@@ -1249,90 +1328,96 @@ export default function TextsScreen() {
     );
   }, [libraryDialog, library.folders]);
 
+
   // ====================================================
-  // YOUTUBE STATE TAKİBİ
+  // MEVCUT YOUTUBE STATE TAKİBİ
   // ====================================================
 
-  const handlePlayerStateChange = useCallback(
-    (state: string) => {
-      if (state === 'playing') {
-        if (
-          Date.now() <
-          manualPauseUntilRef.current
+  const handlePlayerStateChange =
+    useCallback(
+      (state: string) => {
+        if (state === 'playing') {
+          if (
+            Date.now() <
+            manualPauseUntilRef.current
+          ) {
+            return;
+          }
+
+          setYtPlayPropSafe(true);
+
+          playerRef.current
+            ?.getCurrentTime?.()
+            .then((t: number) => {
+              if (
+                typeof t !== 'number' ||
+                Number.isNaN(t)
+              ) {
+                return;
+              }
+
+              const pendingTarget =
+                pendingSeekTargetRef.current;
+
+              if (
+                pendingTarget !== null &&
+                Math.abs(
+                  t - pendingTarget
+                ) > 2.5
+              ) {
+                playerRef.current?.seekTo?.(
+                  pendingTarget,
+                  true
+                );
+
+                return;
+              }
+
+              pendingSeekTargetRef.current =
+                null;
+
+              seekGraceUntilRef.current = 0;
+
+              stalePollCountRef.current = 0;
+
+              lastPolledTimeRef.current = t;
+
+              syncAnchorRef.current = {
+                videoTime: t,
+                wallMs: Date.now(),
+              };
+
+              setVideoAdvancingSafe(true);
+            })
+            .catch(() => {});
+
+        } else if (
+          state === 'paused' ||
+          state === 'ended' ||
+          state === 'cued' ||
+          state === 'unstarted'
         ) {
-          return;
+          setVideoAdvancingSafe(false);
+
+          stalePollCountRef.current = 0;
+
+          if (
+            Date.now() >=
+            seekGraceUntilRef.current
+          ) {
+            setYtPlayPropSafe(false);
+          }
+
+        } else if (state === 'buffering') {
+          setVideoAdvancingSafe(false);
         }
+      },
+      [
+        setYtPlayPropSafe,
+        setVideoAdvancingSafe,
+      ]
+    );
 
-        setYtPlayPropSafe(true);
-
-        playerRef.current
-          ?.getCurrentTime?.()
-          .then((t: number) => {
-            if (
-              typeof t !== 'number' ||
-              Number.isNaN(t)
-            ) {
-              return;
-            }
-
-            const pendingTarget =
-              pendingSeekTargetRef.current;
-
-            if (
-              pendingTarget !== null &&
-              Math.abs(t - pendingTarget) > 2.5
-            ) {
-              playerRef.current?.seekTo?.(
-                pendingTarget,
-                true
-              );
-
-              return;
-            }
-
-            pendingSeekTargetRef.current = null;
-
-            seekGraceUntilRef.current = 0;
-
-            stalePollCountRef.current = 0;
-
-            lastPolledTimeRef.current = t;
-
-            syncAnchorRef.current = {
-              videoTime: t,
-              wallMs: Date.now(),
-            };
-
-            setVideoAdvancingSafe(true);
-          })
-          .catch(() => {});
-
-      } else if (
-        state === 'paused' ||
-        state === 'ended' ||
-        state === 'cued' ||
-        state === 'unstarted'
-      ) {
-        setVideoAdvancingSafe(false);
-
-        stalePollCountRef.current = 0;
-
-        if (
-          Date.now() >=
-          seekGraceUntilRef.current
-        ) {
-          setYtPlayPropSafe(false);
-        }
-
-      } else if (state === 'buffering') {
-        setVideoAdvancingSafe(false);
-      }
-    },
-    [
-      setYtPlayPropSafe,
-      setVideoAdvancingSafe,
-    ]
-  );
 
   // ====================================================
   // KAYITLI VERİLERİ YÜKLE
@@ -1340,22 +1425,26 @@ export default function TextsScreen() {
 
   const loadData = async () => {
     try {
-      const stored = await AsyncStorage.multiGet([
-        TEXTS_STORAGE_KEY,
-        LIBRARY_STORAGE_KEY,
-      ]);
+      const stored =
+        await AsyncStorage.multiGet([
+          TEXTS_STORAGE_KEY,
+          LIBRARY_STORAGE_KEY,
+        ]);
 
       const rawTexts =
         stored.find(
-          ([key]) => key === TEXTS_STORAGE_KEY
+          ([key]) =>
+            key === TEXTS_STORAGE_KEY
         )?.[1] || null;
 
       const rawLibrary =
         stored.find(
-          ([key]) => key === LIBRARY_STORAGE_KEY
+          ([key]) =>
+            key === LIBRARY_STORAGE_KEY
         )?.[1] || null;
 
-      const loadedTexts = parseSavedTexts(rawTexts);
+      const loadedTexts =
+        parseSavedTexts(rawTexts);
 
       const loadedLibrary =
         parseLibraryData(rawLibrary);
@@ -1363,7 +1452,8 @@ export default function TextsScreen() {
       if (!libraryLockRef.current) {
         setTexts(loadedTexts);
 
-        libraryRef.current = loadedLibrary;
+        libraryRef.current =
+          loadedLibrary;
 
         setLibrary(loadedLibrary);
 
@@ -1374,7 +1464,8 @@ export default function TextsScreen() {
 
           const exists =
             loadedLibrary.folders.some(
-              (folder) => folder.id === current
+              (folder) =>
+                folder.id === current
             );
 
           return exists ? current : null;
@@ -1402,16 +1493,21 @@ export default function TextsScreen() {
       });
     }
 
+    // Mevcut sözlük kelimelerini yükle.
+
     try {
       const token =
-        await AsyncStorage.getItem('userToken');
+        await AsyncStorage.getItem(
+          'userToken'
+        );
 
       if (token) {
         const res = await fetch(
           `${API_URL}/api/contextual-words/`,
           {
             headers: {
-              Authorization: `Bearer ${token}`,
+              Authorization:
+                `Bearer ${token}`,
             },
           }
         );
@@ -1419,40 +1515,45 @@ export default function TextsScreen() {
         if (res.ok) {
           const data = await res.json();
 
-          const map: Record<string, any> = {};
+          const map: Record<
+            string,
+            any
+          > = {};
 
           data.forEach((item: any) => {
-            map[item.word.toLowerCase()] = item;
+            map[item.word.toLowerCase()] =
+              item;
           });
 
           setSavedWordsMap(map);
         }
       }
     } catch {
-      // Sözlük yüklenemezse okuyucu çalışmaya devam eder.
+      // Mevcut davranış korunur.
     }
   };
 
+
   useFocusEffect(
     useCallback(() => {
-      void loadData();
+      loadData();
 
       return () => {
         setVideoAdvancingSafe(false);
 
         setYtPlayPropSafe(false);
 
-        stopReaderAudio();
+        stopNaturalAudio();
       };
     }, [
       setVideoAdvancingSafe,
       setYtPlayPropSafe,
-      stopReaderAudio,
     ])
   );
 
+
   // ====================================================
-  // ÇEVİRİ VE SES ÖN HAZIRLIĞI
+  // MEVCUT ÇEVİRİ VE SES ÖN HAZIRLIĞI
   // ====================================================
 
   useEffect(() => {
@@ -1481,45 +1582,28 @@ export default function TextsScreen() {
 
     setActiveWordTokenIdx(-1);
 
-    resetNaturalTracking();
-
     if (!selectedText) {
       return;
     }
 
     let cancelled = false;
 
-    const allSentences = splitIntoSentences(
-      selectedText.content
-    );
+    const allSentences =
+      splitIntoSentences(
+        selectedText.content
+      );
 
-    // Doğal ses ve kelime zaman damgaları ön hazırlığı.
-    // Çeviri işlemini beklemeden başlatılır.
-
-    if (!selectedText.videoId) {
-      void (async () => {
-        for (const sentence of allSentences.slice(0, 5)) {
-          if (cancelled) {
-            break;
-          }
-
-          await prefetchNaturalAudio({
-            text: sentence,
-            accent: 'en-US',
-            trackWords: true,
-          });
-        }
-      })();
-    }
-
-    // MEVCUT TÜRKÇE ÇEVİRİ SİSTEMİ
-
-    void (async () => {
+    (async () => {
       try {
         const token =
-          await AsyncStorage.getItem('userToken');
+          await AsyncStorage.getItem(
+            'userToken'
+          );
 
-        if (token && allSentences.length > 0) {
+        if (
+          token &&
+          allSentences.length > 0
+        ) {
           const chunkSize = 40;
 
           for (
@@ -1531,10 +1615,11 @@ export default function TextsScreen() {
               break;
             }
 
-            const chunk = allSentences.slice(
-              offset,
-              offset + chunkSize
-            );
+            const chunk =
+              allSentences.slice(
+                offset,
+                offset + chunkSize
+              );
 
             const res = await fetch(
               `${API_URL}/api/word-lookup/`,
@@ -1542,8 +1627,11 @@ export default function TextsScreen() {
                 method: 'POST',
 
                 headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${token}`,
+                  'Content-Type':
+                    'application/json',
+
+                  Authorization:
+                    `Bearer ${token}`,
                 },
 
                 body: JSON.stringify({
@@ -1553,31 +1641,61 @@ export default function TextsScreen() {
               }
             );
 
-            if (res.ok && !cancelled) {
-              const data = await res.json();
+            if (
+              res.ok &&
+              !cancelled
+            ) {
+              const data =
+                await res.json();
 
-              const trMap = data.translations || {};
+              const trMap =
+                data.translations || {};
 
-              setSentenceTranslations((prev) => {
-                const next = { ...prev };
+              setSentenceTranslations(
+                (prev) => {
+                  const next = {
+                    ...prev,
+                  };
 
-                chunk.forEach((s, localIdx) => {
-                  const key =
-                    `${selectedText.id}-` +
-                    `${offset + localIdx}`;
+                  chunk.forEach(
+                    (s, localIdx) => {
+                      const key =
+                        `${selectedText.id}-` +
+                        `${offset + localIdx}`;
 
-                  if (trMap[s]) {
-                    next[key] = trMap[s];
-                  }
-                });
+                      if (trMap[s]) {
+                        next[key] =
+                          trMap[s];
+                      }
+                    }
+                  );
 
-                return next;
-              });
+                  return next;
+                }
+              );
             }
           }
         }
       } catch {
-        // Tekli çeviri özelliği kullanılabilir.
+        // Sessiz geç.
+      }
+
+      // Mevcut doğal seslendirme korunur.
+
+      if (!selectedText.videoId) {
+        for (
+          const sentence of
+          allSentences.slice(0, 5)
+        ) {
+          if (cancelled) {
+            break;
+          }
+
+          await prefetchNaturalAudio({
+            text: sentence,
+            accent: 'en-US',
+          });
+        }
       }
     })();
 
@@ -1588,11 +1706,11 @@ export default function TextsScreen() {
     selectedText,
     setVideoAdvancingSafe,
     setYtPlayPropSafe,
-    resetNaturalTracking,
   ]);
 
+
   // ====================================================
-  // YOUTUBE GERÇEK ZAMAN SENKRONİZASYONU
+  // MEVCUT YOUTUBE GERÇEK ZAMAN SENKRONİZASYONU
   // ====================================================
 
   useEffect(() => {
@@ -1603,14 +1721,16 @@ export default function TextsScreen() {
     const syncTimer = setInterval(
       async () => {
         try {
-          const reqStart = Date.now();
+          const reqStart =
+            Date.now();
 
           const t =
             await playerRef.current
               ?.getCurrentTime?.();
 
           const rttSec =
-            (Date.now() - reqStart) / 2000;
+            (Date.now() - reqStart) /
+            2000;
 
           if (
             typeof t !== 'number' ||
@@ -1624,7 +1744,9 @@ export default function TextsScreen() {
 
           if (pendingTarget !== null) {
             if (
-              Math.abs(t - pendingTarget) <= 2.5
+              Math.abs(
+                t - pendingTarget
+              ) <= 2.5
             ) {
               const prevT =
                 lastPolledTimeRef.current;
@@ -1633,15 +1755,18 @@ export default function TextsScreen() {
                 t > prevT + 0.04 &&
                 t - prevT < 3.0;
 
-              lastPolledTimeRef.current = t;
+              lastPolledTimeRef.current =
+                t;
 
               if (movedForward) {
                 pendingSeekTargetRef.current =
                   null;
 
-                seekGraceUntilRef.current = 0;
+                seekGraceUntilRef.current =
+                  0;
 
-                stalePollCountRef.current = 0;
+                stalePollCountRef.current =
+                  0;
 
                 syncAnchorRef.current = {
                   videoTime: t + rttSec,
@@ -1674,7 +1799,10 @@ export default function TextsScreen() {
 
           lastPolledTimeRef.current = t;
 
-          if (delta > 0.03 && delta < 3.0) {
+          if (
+            delta > 0.03 &&
+            delta < 3.0
+          ) {
             stalePollCountRef.current = 0;
 
             syncAnchorRef.current = {
@@ -1688,10 +1816,13 @@ export default function TextsScreen() {
                 manualPauseUntilRef.current
             ) {
               setVideoAdvancingSafe(true);
+
               setYtPlayPropSafe(true);
             }
 
-          } else if (Math.abs(delta) >= 3.0) {
+          } else if (
+            Math.abs(delta) >= 3.0
+          ) {
             stalePollCountRef.current = 0;
 
             syncAnchorRef.current = {
@@ -1699,15 +1830,22 @@ export default function TextsScreen() {
               wallMs: Date.now(),
             };
 
-            if (isVideoAdvancingRef.current) {
-              const pos = findPositionForTime(
-                t + SYNC_LEAD_SEC,
-                sentenceTimings
+            if (
+              isVideoAdvancingRef.current
+            ) {
+              const pos =
+                findPositionForTime(
+                  t + SYNC_LEAD_SEC,
+                  sentenceTimings
+                );
+
+              setActiveSentenceIdx(
+                pos.sentIdx
               );
 
-              setActiveSentenceIdx(pos.sentIdx);
-
-              setActiveWordTokenIdx(pos.wordIdx);
+              setActiveWordTokenIdx(
+                pos.wordIdx
+              );
             }
 
           } else {
@@ -1730,13 +1868,14 @@ export default function TextsScreen() {
             }
           }
         } catch {
-          // Oynatıcı hazır değilse sonraki turda tekrar dene.
+          // Sessiz geç.
         }
       },
       300
     );
 
-    return () => clearInterval(syncTimer);
+    return () =>
+      clearInterval(syncTimer);
 
   }, [
     isYouTubeText,
@@ -1744,6 +1883,7 @@ export default function TextsScreen() {
     setVideoAdvancingSafe,
     setYtPlayPropSafe,
   ]);
+
 
   useEffect(() => {
     if (
@@ -1754,7 +1894,8 @@ export default function TextsScreen() {
     }
 
     const tickTimer = setInterval(() => {
-      const anchor = syncAnchorRef.current;
+      const anchor =
+        syncAnchorRef.current;
 
       if (anchor.wallMs === 0) {
         return;
@@ -1762,9 +1903,13 @@ export default function TextsScreen() {
 
       const elapsed = Math.min(
         0.42,
+
         Math.max(
           0,
-          (Date.now() - anchor.wallMs) / 1000
+          (
+            Date.now() -
+            anchor.wallMs
+          ) / 1000
         )
       );
 
@@ -1781,16 +1926,23 @@ export default function TextsScreen() {
         sentenceTimings
       );
 
-      setActiveSentenceIdx((prev) =>
-        prev !== sentIdx ? sentIdx : prev
+      setActiveSentenceIdx(
+        (prev) =>
+          prev !== sentIdx
+            ? sentIdx
+            : prev
       );
 
-      setActiveWordTokenIdx((prev) =>
-        prev !== wordIdx ? wordIdx : prev
+      setActiveWordTokenIdx(
+        (prev) =>
+          prev !== wordIdx
+            ? wordIdx
+            : prev
       );
     }, 60);
 
-    return () => clearInterval(tickTimer);
+    return () =>
+      clearInterval(tickTimer);
 
   }, [
     isYouTubeText,
@@ -1798,7 +1950,8 @@ export default function TextsScreen() {
     sentenceTimings,
   ]);
 
-  // YOUTUBE OTOMATİK KAYDIRMA
+
+  // MEVCUT OTOMATİK KAYDIRMA
 
   useEffect(() => {
     if (
@@ -1810,13 +1963,19 @@ export default function TextsScreen() {
     }
 
     const targetY =
-      sentenceYMap.current[activeSentenceIdx];
+      sentenceYMap.current[
+        activeSentenceIdx
+      ];
 
     if (typeof targetY === 'number') {
-      scrollViewRef.current?.scrollTo?.({
-        y: Math.max(0, targetY - 14),
-        animated: true,
-      });
+      scrollViewRef.current
+        ?.scrollTo?.({
+          y: Math.max(
+            0,
+            targetY - 14
+          ),
+          animated: true,
+        });
     }
   }, [
     activeSentenceIdx,
@@ -1824,8 +1983,9 @@ export default function TextsScreen() {
     isYouTubeText,
   ]);
 
+
   // ====================================================
-  // KÜTÜPHANE MODAL İŞLEMLERİ
+  // KÜTÜPHANE KAYDETME VE MODAL İŞLEMLERİ
   // ====================================================
 
   const closeLibraryDialog = () => {
@@ -1834,9 +1994,12 @@ export default function TextsScreen() {
     }
 
     setLibraryDialog(null);
+
     setDialogInput('');
+
     setDialogError('');
   };
+
 
   const openCreateFolder = () => {
     if (
@@ -1847,6 +2010,7 @@ export default function TextsScreen() {
     }
 
     setDialogInput('');
+
     setDialogError('');
 
     setLibraryDialog({
@@ -1854,7 +2018,10 @@ export default function TextsScreen() {
     });
   };
 
-  const openTextMenu = (textId: string) => {
+
+  const openTextMenu = (
+    textId: string
+  ) => {
     if (libraryLockRef.current) {
       return;
     }
@@ -1867,7 +2034,10 @@ export default function TextsScreen() {
     });
   };
 
-  const openFolderMenu = (folderId: string) => {
+
+  const openFolderMenu = (
+    folderId: string
+  ) => {
     if (libraryLockRef.current) {
       return;
     }
@@ -1880,7 +2050,10 @@ export default function TextsScreen() {
     });
   };
 
-  const openRenameText = (item: SavedText) => {
+
+  const openRenameText = (
+    item: SavedText
+  ) => {
     setDialogInput(
       getTextDisplayName(
         item,
@@ -1896,6 +2069,7 @@ export default function TextsScreen() {
     });
   };
 
+
   const openRenameFolder = (
     folder: TextFolder
   ) => {
@@ -1909,7 +2083,10 @@ export default function TextsScreen() {
     });
   };
 
-  const openMoveText = (textId: string) => {
+
+  const openMoveText = (
+    textId: string
+  ) => {
     setDialogError('');
 
     setLibraryDialog({
@@ -1917,6 +2094,7 @@ export default function TextsScreen() {
       textId,
     });
   };
+
 
   const persistLibrary = async (
     next: LibraryData
@@ -1930,6 +2108,7 @@ export default function TextsScreen() {
 
     setLibrary(next);
   };
+
 
   const runLibraryMutation = async (
     operation: () => Promise<void>,
@@ -1983,17 +2162,24 @@ export default function TextsScreen() {
     }
   };
 
-  // KLASÖR OLUŞTURMA VE YENİDEN ADLANDIRMA
+
+  // ====================================================
+  // KLASÖR OLUŞTUR / YENİDEN ADLANDIR / METNİ ADLANDIR
+  // ====================================================
 
   const handleSaveDialog = async () => {
     if (!libraryDialog) {
       return;
     }
 
-    const cleanName = dialogInput.trim();
+    const cleanName =
+      dialogInput.trim();
 
     if (!cleanName) {
-      setDialogError('Lütfen bir isim gir.');
+      setDialogError(
+        'Lütfen bir isim gir.'
+      );
+
       return;
     }
 
@@ -2005,7 +2191,8 @@ export default function TextsScreen() {
       return;
     }
 
-    const currentLibrary = libraryRef.current;
+    const currentLibrary =
+      libraryRef.current;
 
     const dialog = libraryDialog;
 
@@ -2014,19 +2201,25 @@ export default function TextsScreen() {
       dialog.kind === 'renameFolder'
     ) {
       const normalizedName =
-        cleanName.toLocaleLowerCase('tr-TR');
+        cleanName.toLocaleLowerCase(
+          'tr-TR'
+        );
 
-      const existing = currentLibrary.folders.some(
-        (folder) =>
-          folder.name
-            .trim()
-            .toLocaleLowerCase('tr-TR') ===
-            normalizedName &&
-          (
-            dialog.kind !== 'renameFolder' ||
-            folder.id !== dialog.folderId
-          )
-      );
+      const existing =
+        currentLibrary.folders.some(
+          (folder) =>
+            folder.name
+              .trim()
+              .toLocaleLowerCase(
+                'tr-TR'
+              ) === normalizedName &&
+            (
+              dialog.kind !==
+                'renameFolder' ||
+              folder.id !==
+                dialog.folderId
+            )
+        );
 
       if (existing) {
         setDialogError(
@@ -2037,48 +2230,123 @@ export default function TextsScreen() {
       }
     }
 
-    const success = await runLibraryMutation(
-      async () => {
-        const latest = libraryRef.current;
+    const success =
+      await runLibraryMutation(
+        async () => {
+          const latest =
+            libraryRef.current;
 
-        if (dialog.kind === 'createFolder') {
-          const newFolder: TextFolder = {
-            id: createLibraryId('folder'),
-            name: cleanName,
-            createdAt: new Date().toISOString(),
-          };
+          if (
+            dialog.kind ===
+            'createFolder'
+          ) {
+            const newFolder: TextFolder =
+              {
+                id: createLibraryId(
+                  'folder'
+                ),
 
-          await persistLibrary({
-            ...latest,
-            folders: [
-              ...latest.folders,
-              newFolder,
-            ],
-          });
+                name: cleanName,
 
-        } else if (
-          dialog.kind === 'renameFolder'
-        ) {
-          await persistLibrary({
-            ...latest,
+                createdAt:
+                  new Date().toISOString(),
+              };
 
-            folders: latest.folders.map(
+            await persistLibrary({
+              ...latest,
+
+              folders: [
+                ...latest.folders,
+                newFolder,
+              ],
+            });
+
+          } else if (
+            dialog.kind ===
+            'renameFolder'
+          ) {
+            await persistLibrary({
+              ...latest,
+
+              folders: latest.folders.map(
+                (folder) =>
+                  folder.id ===
+                  dialog.folderId
+                    ? {
+                        ...folder,
+                        name: cleanName,
+                      }
+                    : folder
+              ),
+            });
+
+          } else if (
+            dialog.kind ===
+            'renameText'
+          ) {
+            const previous =
+              latest.organization[
+                dialog.textId
+              ] || {};
+
+            await persistLibrary({
+              ...latest,
+
+              organization: {
+                ...latest.organization,
+
+                [dialog.textId]: {
+                  ...previous,
+
+                  customTitle: cleanName,
+                },
+              },
+            });
+          }
+        },
+        setDialogError
+      );
+
+    if (success) {
+      setLibraryDialog(null);
+
+      setDialogInput('');
+
+      setDialogError('');
+    }
+  };
+
+
+  // ====================================================
+  // METNİ KLASÖRE TAŞI
+  // ====================================================
+
+  const handleMoveText = async (
+    textId: string,
+    folderId: string | null
+  ) => {
+    const success =
+      await runLibraryMutation(
+        async () => {
+          const latest =
+            libraryRef.current;
+
+          if (
+            folderId &&
+            !latest.folders.some(
               (folder) =>
-                folder.id === dialog.folderId
-                  ? {
-                      ...folder,
-                      name: cleanName,
-                    }
-                  : folder
-            ),
-          });
+                folder.id === folderId
+            )
+          ) {
+            throw new Error(
+              'Klasör bulunamadı.'
+            );
+          }
 
-        } else if (
-          dialog.kind === 'renameText'
-        ) {
           const previous =
-            latest.organization[dialog.textId] ||
-            {};
+            latest.organization[
+              textId
+            ] || {};
 
           await persistLibrary({
             ...latest,
@@ -2086,71 +2354,29 @@ export default function TextsScreen() {
             organization: {
               ...latest.organization,
 
-              [dialog.textId]: {
+              [textId]: {
                 ...previous,
-                customTitle: cleanName,
+
+                folderId,
               },
             },
           });
-        }
-      },
-      setDialogError
-    );
+        },
+        setDialogError
+      );
 
     if (success) {
       setLibraryDialog(null);
-      setDialogInput('');
+
       setDialogError('');
     }
   };
 
-  // METNİ KLASÖRE TAŞI
 
-  const handleMoveText = async (
-    textId: string,
-    folderId: string | null
-  ) => {
-    const success = await runLibraryMutation(
-      async () => {
-        const latest = libraryRef.current;
-
-        if (
-          folderId &&
-          !latest.folders.some(
-            (folder) => folder.id === folderId
-          )
-        ) {
-          throw new Error(
-            'Klasör bulunamadı.'
-          );
-        }
-
-        const previous =
-          latest.organization[textId] || {};
-
-        await persistLibrary({
-          ...latest,
-
-          organization: {
-            ...latest.organization,
-
-            [textId]: {
-              ...previous,
-              folderId,
-            },
-          },
-        });
-      },
-      setDialogError
-    );
-
-    if (success) {
-      setLibraryDialog(null);
-      setDialogError('');
-    }
-  };
-
-  // KLASÖRÜ SİL, METİNLERİ KORU
+  // ====================================================
+  // KLASÖR SİL
+  // METİNLER SİLİNMEZ, ANA LİSTEYE DÖNER
+  // ====================================================
 
   const handleDeleteFolder = (
     folder: TextFolder
@@ -2167,55 +2393,73 @@ export default function TextsScreen() {
         'Metinlerim ana ekranına taşınacak.',
 
       variant: 'warning',
+
       icon: 'folder-outline',
+
       cancelText: 'Vazgeç',
+
       confirmText: 'Klasörü Sil',
+
       confirmDestructive: true,
 
       onConfirm: async () => {
         const success =
-          await runLibraryMutation(async () => {
-            const latest = libraryRef.current;
+          await runLibraryMutation(
+            async () => {
+              const latest =
+                libraryRef.current;
 
-            const organization = {
-              ...latest.organization,
-            };
+              const organization = {
+                ...latest.organization,
+              };
 
-            Object.keys(organization).forEach(
-              (textId) => {
+              Object.keys(
+                organization
+              ).forEach((textId) => {
                 if (
-                  organization[textId]?.folderId ===
-                  folder.id
+                  organization[textId]
+                    ?.folderId === folder.id
                 ) {
-                  organization[textId] = {
-                    ...organization[textId],
-                    folderId: null,
-                  };
+                  organization[textId] =
+                    {
+                      ...organization[
+                        textId
+                      ],
+
+                      folderId: null,
+                    };
                 }
-              }
-            );
+              });
 
-            await persistLibrary({
-              folders: latest.folders.filter(
-                (item) => item.id !== folder.id
-              ),
+              await persistLibrary({
+                folders:
+                  latest.folders.filter(
+                    (item) =>
+                      item.id !==
+                      folder.id
+                  ),
 
-              organization,
-            });
-          });
+                organization,
+              });
+            }
+          );
 
         if (success) {
-          setActiveFolderId((current) =>
-            current === folder.id
-              ? null
-              : current
+          setActiveFolderId(
+            (current) =>
+              current === folder.id
+                ? null
+                : current
           );
         }
       },
     });
   };
 
+
+  // ====================================================
   // YENİ METİN EKLEME
+  // ====================================================
 
   const handleAddText = async () => {
     if (!newContent.trim()) {
@@ -2236,81 +2480,102 @@ export default function TextsScreen() {
 
     const newItem: SavedText = {
       id: createLibraryId('text'),
+
       title,
+
       content: newContent.trim(),
+
       type: 'text',
 
-      date: new Date().toLocaleDateString(
-        'tr-TR'
-      ),
+      date:
+        new Date().toLocaleDateString(
+          'tr-TR'
+        ),
     };
 
-    const success = await runLibraryMutation(
-      async () => {
-        const raw = await AsyncStorage.getItem(
-          TEXTS_STORAGE_KEY
-        );
+    const success =
+      await runLibraryMutation(
+        async () => {
+          const raw =
+            await AsyncStorage.getItem(
+              TEXTS_STORAGE_KEY
+            );
 
-        const currentTexts = parseSavedTexts(raw);
+          const currentTexts =
+            parseSavedTexts(raw);
 
-        const updated = [
-          newItem,
-          ...currentTexts,
-        ];
+          const updated = [
+            newItem,
+            ...currentTexts,
+          ];
 
-        if (activeFolder?.id) {
-          const latest = libraryRef.current;
+          if (activeFolder?.id) {
+            const latest =
+              libraryRef.current;
 
-          const nextLibrary: LibraryData = {
-            ...latest,
+            const nextLibrary: LibraryData =
+              {
+                ...latest,
 
-            organization: {
-              ...latest.organization,
+                organization: {
+                  ...latest.organization,
 
-              [newItem.id]: {
-                folderId: activeFolder.id,
-              },
-            },
-          };
+                  [newItem.id]: {
+                    folderId:
+                      activeFolder.id,
+                  },
+                },
+              };
 
-          await AsyncStorage.multiSet([
-            [
+            await AsyncStorage.multiSet([
+              [
+                TEXTS_STORAGE_KEY,
+                JSON.stringify(updated),
+              ],
+              [
+                LIBRARY_STORAGE_KEY,
+                JSON.stringify(
+                  nextLibrary
+                ),
+              ],
+            ]);
+
+            libraryRef.current =
+              nextLibrary;
+
+            setLibrary(nextLibrary);
+
+          } else {
+            await AsyncStorage.setItem(
               TEXTS_STORAGE_KEY,
-              JSON.stringify(updated),
-            ],
-            [
-              LIBRARY_STORAGE_KEY,
-              JSON.stringify(nextLibrary),
-            ],
-          ]);
+              JSON.stringify(updated)
+            );
+          }
 
-          libraryRef.current = nextLibrary;
-
-          setLibrary(nextLibrary);
-
-        } else {
-          await AsyncStorage.setItem(
-            TEXTS_STORAGE_KEY,
-            JSON.stringify(updated)
-          );
-        }
-
-        setTexts(updated);
-      },
-      setAddTextError
-    );
+          setTexts(updated);
+        },
+        setAddTextError
+      );
 
     if (success) {
       setNewTitle('');
+
       setNewContent('');
+
       setAddTextError('');
+
       setShowAddModal(false);
     }
   };
 
-  // METİN SİLME
 
-  const handleDeleteText = (id: string) => {
+  // ====================================================
+  // METİN SİL
+  // ====================================================
+
+  const handleDeleteText = (
+    id: string
+  ) => {
     setLibraryDialog(null);
 
     showAlert({
@@ -2322,65 +2587,123 @@ export default function TextsScreen() {
         'Sözlüğüne kaydettiğin kelimeler silinmeyecek.',
 
       variant: 'danger',
+
       icon: 'trash-outline',
+
       cancelText: 'Vazgeç',
+
       confirmText: 'Evet, Sil',
+
       confirmDestructive: true,
 
       onConfirm: async () => {
-        await runLibraryMutation(async () => {
-          const raw = await AsyncStorage.getItem(
-            TEXTS_STORAGE_KEY
-          );
+        await runLibraryMutation(
+          async () => {
+            const raw =
+              await AsyncStorage.getItem(
+                TEXTS_STORAGE_KEY
+              );
 
-          const latestTexts = parseSavedTexts(raw);
+            const latestTexts =
+              parseSavedTexts(raw);
 
-          const updated = latestTexts.filter(
-            (item) => item.id !== id
-          );
+            const removed = latestTexts.find(item => item.id === id);
 
-          const latest = libraryRef.current;
+            const updated =
+              latestTexts.filter(
+                (item) =>
+                  item.id !== id
+              );
 
-          const organization = {
-            ...latest.organization,
-          };
+            const latest =
+              libraryRef.current;
 
-          delete organization[id];
+            const organization = {
+              ...latest.organization,
+            };
 
-          const nextLibrary: LibraryData = {
-            ...latest,
-            organization,
-          };
+            delete organization[id];
 
-          await AsyncStorage.multiSet([
-            [
-              TEXTS_STORAGE_KEY,
-              JSON.stringify(updated),
-            ],
-            [
-              LIBRARY_STORAGE_KEY,
-              JSON.stringify(nextLibrary),
-            ],
-          ]);
+            const nextLibrary: LibraryData =
+              {
+                ...latest,
 
-          setTexts(updated);
+                organization,
+              };
 
-          libraryRef.current = nextLibrary;
+            await AsyncStorage.multiSet([
+              [
+                TEXTS_STORAGE_KEY,
+                JSON.stringify(updated),
+              ],
+              [
+                LIBRARY_STORAGE_KEY,
+                JSON.stringify(
+                  nextLibrary
+                ),
+              ],
+            ]);
 
-          setLibrary(nextLibrary);
-        });
+            if (removed?.sourceType === 'universal_video' && removed.universalVideoKey) {
+              await removeUniversalVideoPayload(removed.universalVideoKey).catch(error => {
+                console.log('[Lexify] Video temizleme hatası:', error);
+              });
+            }
+
+            setTexts(updated);
+
+            libraryRef.current =
+              nextLibrary;
+
+            setLibrary(nextLibrary);
+          }
+        );
       },
     });
   };
 
-  // OKUYUCUYU AÇ
 
-  const openReader = (item: SavedText) => {
+  // ====================================================
+  // OKUYUCUYU AÇ
+  // ====================================================
+
+  const openReader = async (
+    item: SavedText
+  ) => {
     if (libraryLockRef.current) {
       return;
     }
 
-    stopReaderAudio();
+    if (item.sourceType === 'universal_video') {
+      libraryLockRef.current = true;
+      setLibraryBusy(true);
+      try {
+        if (!item.universalVideoKey) {
+          throw new Error('Video kayit anahtari bulunamadi.');
+        }
+        const videoData = await loadUniversalVideo(item.universalVideoKey);
+        stopNaturalAudio();
+        setVideoAdvancingSafe(false);
+        setYtPlayPropSafe(false);
+        navigation.navigate('UniversalVideo', {
+          videoData,
+          title: getTextDisplayName(item, libraryRef.current),
+        });
+      } catch (error) {
+        showAlert({
+          title: 'Video Açılamadı',
+          message: error instanceof Error ? error.message : 'Kayıtlı video okunamadı.',
+          variant: 'danger',
+          icon: 'videocam-outline',
+          confirmText: 'Tamam',
+          onConfirm: () => {},
+        });
+      } finally {
+        libraryLockRef.current = false;
+        setLibraryBusy(false);
+      }
+      return;
+    }
 
     setSelectedText({
       ...item,
@@ -2392,35 +2715,20 @@ export default function TextsScreen() {
     });
   };
 
-  // OKUYUCUYU KAPAT
 
-  const closeReader = () => {
-    manualPauseUntilRef.current =
-      Date.now() + 900;
-
-    pendingSeekTargetRef.current = null;
-
-    setVideoAdvancingSafe(false);
-
-    setYtPlayPropSafe(false);
-
-    stopReaderAudio();
-
-    setSelectedText(null);
-
-    setOpenSentenceKeys({});
-
-    setLookupTarget(null);
-  };
-
-  // KELİME ANLAMI
+  // ====================================================
+  // MEVCUT KELİME ANLAMI SİSTEMİ
+  // ====================================================
 
   const handleWordPress = (
     rawToken: string,
     contextSentence: string
   ) => {
     const cleaned = rawToken
-      .replace(/[^a-zA-Z'-]/g, '')
+      .replace(
+        /[^a-zA-Z'-]/g,
+        ''
+      )
       .trim();
 
     if (
@@ -2440,102 +2748,115 @@ export default function TextsScreen() {
       manualPauseUntilRef.current =
         Date.now() + 900;
 
-      pendingSeekTargetRef.current = null;
+      pendingSeekTargetRef.current =
+        null;
 
       setVideoAdvancingSafe(false);
 
       setYtPlayPropSafe(false);
     }
 
-    // Sözlük sesinin cümle sesiyle çakışmasını engelle.
-    if (naturalSentenceKeyRef.current !== null) {
-      stopReaderAudio();
-    }
+    const lower =
+      cleaned.toLowerCase();
 
-    const lower = cleaned.toLowerCase();
-
-    const existing = savedWordsMap[lower];
+    const existing =
+      savedWordsMap[lower];
 
     setLookupTarget({
       word: cleaned,
+
       contextSentence,
-      level: existing?.cefr_level || 'B2',
-      translation: existing?.translation || '',
-      definition: existing?.definition || '',
+
+      level:
+        existing?.cefr_level ||
+        'B2',
+
+      translation:
+        existing?.translation ||
+        '',
+
+      definition:
+        existing?.definition ||
+        '',
     });
   };
 
+
   // ====================================================
-  // DOĞAL SESLENDİRME VE GERÇEK KELİME TAKİBİ
+  // MEVCUT DOĞAL SESLENDİRME
   // ====================================================
 
-  const handleSpeakOrSeekSentence = async (
-    idx: number,
-    sKey: string,
-    sentence: string
-  ) => {
-    const timing = sentenceTimings[idx];
+  const handleSpeakOrSeekSentence =
+    async (
+      idx: number,
+      sKey: string,
+      sentence: string
+    ) => {
+      const timing =
+        sentenceTimings[idx];
 
-    // MEVCUT YOUTUBE İLERLETME SİSTEMİ
+      if (
+        isYouTubeText &&
+        timing &&
+        timing.start != null
+      ) {
+        const targetSec = Math.max(
+          0,
+          timing.start - 0.08
+        );
 
-    if (
-      isYouTubeText &&
-      timing &&
-      timing.start != null
-    ) {
-      const targetSec = Math.max(
-        0,
-        timing.start - 0.08
-      );
+        const wordIndices =
+          Object.keys(
+            timing.wordTimings
+          )
+            .map(Number)
+            .sort(
+              (a, b) => a - b
+            );
 
-      const wordIndices = Object.keys(
-        timing.wordTimings
-      )
-        .map(Number)
-        .sort((a, b) => a - b);
+        const firstWordIdx =
+          wordIndices.length > 0
+            ? wordIndices[0]
+            : 0;
 
-      const firstWordIdx =
-        wordIndices.length > 0
-          ? wordIndices[0]
-          : 0;
+        manualPauseUntilRef.current = 0;
 
-      manualPauseUntilRef.current = 0;
+        seekGraceUntilRef.current =
+          Date.now() + 2800;
 
-      seekGraceUntilRef.current =
-        Date.now() + 2800;
+        pendingSeekTargetRef.current =
+          targetSec;
 
-      pendingSeekTargetRef.current =
-        targetSec;
+        stalePollCountRef.current = 0;
 
-      stalePollCountRef.current = 0;
+        lastPolledTimeRef.current =
+          targetSec;
 
-      lastPolledTimeRef.current = targetSec;
+        syncAnchorRef.current = {
+          videoTime: targetSec,
+          wallMs: Date.now(),
+        };
 
-      syncAnchorRef.current = {
-        videoTime: targetSec,
-        wallMs: Date.now(),
-      };
+        setActiveSentenceIdx(idx);
 
-      setActiveSentenceIdx(idx);
+        setActiveWordTokenIdx(
+          firstWordIdx
+        );
 
-      setActiveWordTokenIdx(firstWordIdx);
+        if (
+          !isVideoAdvancingRef.current
+        ) {
+          setVideoAdvancingSafe(false);
+        }
 
-      if (!isVideoAdvancingRef.current) {
-        setVideoAdvancingSafe(false);
+        playerRef.current?.seekTo?.(
+          targetSec,
+          true
+        );
+
+        return;
       }
 
-      playerRef.current?.seekTo?.(
-        targetSec,
-        true
-      );
-
-      return;
-    }
-
-    // YOUTUBE ZAMANLAMASI BULUNAMAYAN CÜMLELER
-    // ESKİ DOĞAL SESLENDİRMEYE DEVAM EDER.
-
-    if (isYouTubeText) {
       setPlayingSentenceKey(sKey);
 
       try {
@@ -2547,195 +2868,122 @@ export default function TextsScreen() {
       } finally {
         setPlayingSentenceKey(null);
       }
+    };
 
-      return;
-    }
 
-    // NORMAL METİN VE FOTOĞRAF KAYNAKLI METİNLER
+  // ====================================================
+  // MEVCUT TÜRKÇE CÜMLE ÇEVİRİSİ
+  // ====================================================
 
-    // Aynı hoparlöre tekrar dokunulursa sesi durdur.
-    if (naturalSentenceKeyRef.current === sKey) {
-      stopReaderAudio();
-      return;
-    }
+  const handleToggleSentenceTranslation =
+    async (
+      key: string,
+      sentence: string
+    ) => {
+      const isOpen =
+        !!openSentenceKeys[key];
 
-    // Eski oynatma callback'lerinin yeni cümleyi
-    // etkilemesini önleyen istek kimliği.
+      if (isOpen) {
+        setOpenSentenceKeys(
+          (prev) => ({
+            ...prev,
 
-    const requestId =
-      ++naturalRequestRef.current;
+            [key]: false,
+          })
+        );
 
-    naturalSentenceKeyRef.current = sKey;
-
-    naturalWordRef.current = -1;
-
-    setPlayingSentenceKey(sKey);
-
-    setNaturalActiveSentenceIdx(idx);
-
-    setNaturalActiveWordTokenIdx(-1);
-
-    setIsNaturalAudioPlaying(false);
-
-    const isCurrentRequest = () =>
-      naturalRequestRef.current === requestId &&
-      naturalSentenceKeyRef.current === sKey;
-
-    const finishCurrentSentence = () => {
-      if (!isCurrentRequest()) {
         return;
       }
 
-      naturalSentenceKeyRef.current = null;
-
-      naturalWordRef.current = -1;
-
-      setPlayingSentenceKey(null);
-
-      setNaturalActiveSentenceIdx(-1);
-
-      setNaturalActiveWordTokenIdx(-1);
-
-      setIsNaturalAudioPlaying(false);
-    };
-
-    try {
-      await playNaturalAudio({
-        text: sentence,
-
-        // Mevcut doğal Amerikan İngilizcesi.
-        accent: 'en-US',
-
-        // Gerçek Edge TTS WordBoundary takibi.
-        trackWords: true,
-
-        onPlaybackStart: () => {
-          if (!isCurrentRequest()) {
-            return;
-          }
-
-          setPlayingSentenceKey(null);
-
-          setNaturalActiveSentenceIdx(idx);
-
-          setIsNaturalAudioPlaying(true);
-        },
-
-        onWordChange: (tokenIndex: number) => {
-          if (!isCurrentRequest()) {
-            return;
-          }
-
-          if (
-            naturalWordRef.current === tokenIndex
-          ) {
-            return;
-          }
-
-          naturalWordRef.current = tokenIndex;
-
-          setNaturalActiveWordTokenIdx(
-            tokenIndex
-          );
-        },
-
-        onPlaybackEnd: () => {
-          finishCurrentSentence();
-        },
-      });
-
-    } catch (error) {
-      console.log(
-        '[Lexify Reader] Seslendirme hatası:',
-        error
-      );
-
-      finishCurrentSentence();
-    }
-  };
-
-  // ====================================================
-  // TÜRKÇE CÜMLE ÇEVİRİSİ
-  // ====================================================
-
-  const handleToggleSentenceTranslation = async (
-    key: string,
-    sentence: string
-  ) => {
-    const isOpen = !!openSentenceKeys[key];
-
-    if (isOpen) {
-      setOpenSentenceKeys((prev) => ({
-        ...prev,
-        [key]: false,
-      }));
-
-      return;
-    }
-
-    setOpenSentenceKeys((prev) => ({
-      ...prev,
-      [key]: true,
-    }));
-
-    if (sentenceTranslations[key]) {
-      return;
-    }
-
-    setLoadingSentenceKeys((prev) => ({
-      ...prev,
-      [key]: true,
-    }));
-
-    try {
-      const token =
-        await AsyncStorage.getItem('userToken');
-
-      const res = await fetch(
-        `${API_URL}/api/word-lookup/`,
-        {
-          method: 'POST',
-
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-
-          body: JSON.stringify({
-            context: sentence,
-            mode: 'translate_sentence',
-          }),
-        }
-      );
-
-      if (res.ok) {
-        const data = await res.json();
-
-        setSentenceTranslations((prev) => ({
+      setOpenSentenceKeys(
+        (prev) => ({
           ...prev,
 
-          [key]:
-            data.ornek_ceviri ||
-            'Çeviri bulunamadı.',
-        }));
+          [key]: true,
+        })
+      );
+
+      if (
+        sentenceTranslations[key]
+      ) {
+        return;
       }
 
-    } catch {
-      setSentenceTranslations((prev) => ({
-        ...prev,
-        [key]: 'Çeviri getirilemedi.',
-      }));
+      setLoadingSentenceKeys(
+        (prev) => ({
+          ...prev,
 
-    } finally {
-      setLoadingSentenceKeys((prev) => ({
-        ...prev,
-        [key]: false,
-      }));
-    }
-  };
+          [key]: true,
+        })
+      );
+
+      try {
+        const token =
+          await AsyncStorage.getItem(
+            'userToken'
+          );
+
+        const res = await fetch(
+          `${API_URL}/api/word-lookup/`,
+          {
+            method: 'POST',
+
+            headers: {
+              'Content-Type':
+                'application/json',
+
+              Authorization:
+                `Bearer ${token}`,
+            },
+
+            body: JSON.stringify({
+              context: sentence,
+
+              mode:
+                'translate_sentence',
+            }),
+          }
+        );
+
+        if (res.ok) {
+          const data =
+            await res.json();
+
+          setSentenceTranslations(
+            (prev) => ({
+              ...prev,
+
+              [key]:
+                data.ornek_ceviri ||
+                'Çeviri bulunamadı.',
+            })
+          );
+        }
+
+      } catch {
+        setSentenceTranslations(
+          (prev) => ({
+            ...prev,
+
+            [key]:
+              'Çeviri getirilemedi.',
+          })
+        );
+
+      } finally {
+        setLoadingSentenceKeys(
+          (prev) => ({
+            ...prev,
+
+            [key]: false,
+          })
+        );
+      }
+    };
+
 
   // ====================================================
-  // OKUMA MODU
+  // MEVCUT OKUMA MODU
   // ====================================================
 
   if (selectedText) {
@@ -2752,11 +3000,34 @@ export default function TextsScreen() {
           ]}
           style={styles.overlay}
         >
-          <SafeAreaView style={styles.container}>
-
-            <View style={styles.readerHeader}>
+          <SafeAreaView
+            style={styles.container}
+          >
+            <View
+              style={styles.readerHeader}
+            >
               <TouchableOpacity
-                onPress={closeReader}
+                onPress={() => {
+                  manualPauseUntilRef.current =
+                    Date.now() + 900;
+
+                  pendingSeekTargetRef.current =
+                    null;
+
+                  setVideoAdvancingSafe(
+                    false
+                  );
+
+                  setYtPlayPropSafe(
+                    false
+                  );
+
+                  stopNaturalAudio();
+
+                  setSelectedText(null);
+
+                  setOpenSentenceKeys({});
+                }}
                 style={styles.iconButton}
               >
                 <Ionicons
@@ -2773,16 +3044,23 @@ export default function TextsScreen() {
                 {selectedText.title}
               </Text>
 
-              <View style={styles.fontControls}>
+              <View
+                style={styles.fontControls}
+              >
                 <TouchableOpacity
                   onPress={() =>
                     setFontSize((s) =>
-                      Math.max(14, s - 2)
+                      Math.max(
+                        14,
+                        s - 2
+                      )
                     )
                   }
                   style={styles.fontBtn}
                 >
-                  <Text style={styles.fontBtnText}>
+                  <Text
+                    style={styles.fontBtnText}
+                  >
                     A-
                   </Text>
                 </TouchableOpacity>
@@ -2790,27 +3068,36 @@ export default function TextsScreen() {
                 <TouchableOpacity
                   onPress={() =>
                     setFontSize((s) =>
-                      Math.min(24, s + 2)
+                      Math.min(
+                        24,
+                        s + 2
+                      )
                     )
                   }
                   style={styles.fontBtn}
                 >
-                  <Text style={styles.fontBtnText}>
+                  <Text
+                    style={styles.fontBtnText}
+                  >
                     A+
                   </Text>
                 </TouchableOpacity>
               </View>
             </View>
 
-            {/* YOUTUBE OYNATICISI AYNI KALIR */}
-
             {isYouTubeText &&
             selectedText.videoId ? (
-              <View style={styles.youtubeWrapper}>
-                <View style={styles.youtubeFrame}>
+              <View
+                style={styles.youtubeWrapper}
+              >
+                <View
+                  style={styles.youtubeFrame}
+                >
                   <MemoYoutubePlayer
                     playerRef={playerRef}
-                    videoId={selectedText.videoId}
+                    videoId={
+                      selectedText.videoId
+                    }
                     play={ytPlayProp}
                     onChangeState={
                       handlePlayerStateChange
@@ -2820,17 +3107,21 @@ export default function TextsScreen() {
               </View>
             ) : null}
 
-            <View style={styles.readerHintBar}>
+            <View
+              style={styles.readerHintBar}
+            >
               <Ionicons
                 name="hand-left-outline"
                 size={14}
                 color="#FEF08A"
               />
 
-              <Text style={styles.readerHintText}>
+              <Text
+                style={styles.readerHintText}
+              >
                 {isYouTubeText
                   ? 'Cümledeki oynat ikonuna dokunup o ana atla • Kelimeye dokunup anlamını gör'
-                  : 'Hoparlöre dokun, sesli okumayı takip et • Kelimeye dokunup anlamını gör'}
+                  : 'Kelimeye dokunup anlamını gör • Alttan cümle çevirisini aç'}
               </Text>
             </View>
 
@@ -2839,308 +3130,346 @@ export default function TextsScreen() {
               contentContainerStyle={
                 styles.readerScroll
               }
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator={
+                false
+              }
             >
-              {sentences.map((sentence, idx) => {
-                const sKey =
-                  `${selectedText.id}-${idx}`;
+              {sentences.map(
+                (sentence, idx) => {
+                  const sKey =
+                    `${selectedText.id}-${idx}`;
 
-                const isTrOpen =
-                  !!openSentenceKeys[sKey];
+                  const isTrOpen =
+                    !!openSentenceKeys[sKey];
 
-                const isTrLoading =
-                  !!loadingSentenceKeys[sKey];
+                  const isTrLoading =
+                    !!loadingSentenceKeys[sKey];
 
-                const isPlayingEdge =
-                  playingSentenceKey === sKey;
+                  const isPlayingEdge =
+                    playingSentenceKey === sKey;
 
-                const isActiveYouTubeSentence =
-                  isYouTubeText &&
-                  activeSentenceIdx === idx;
+                  const isActiveSentence =
+                    isYouTubeText &&
+                    activeSentenceIdx === idx;
 
-                const isActiveNaturalSentence =
-                  !isYouTubeText &&
-                  naturalActiveSentenceIdx === idx &&
-                  isNaturalAudioPlaying;
+                  const tokens =
+                    sentence.split(
+                      /(\s+)/
+                    );
 
-                // Her iki okuyucu türü aynı turkuaz
-                // çerçeve stilini kullanır.
-
-                const isActiveSentence =
-                  isActiveYouTubeSentence ||
-                  isActiveNaturalSentence;
-
-                const tokens =
-                  sentence.split(/(\s+)/);
-
-                return (
-                  <View
-                    key={sKey}
-                    onLayout={(e) => {
-                      sentenceYMap.current[idx] =
-                        e.nativeEvent.layout.y;
-                    }}
-                  >
-                    <BlurView
-                      intensity={
-                        isActiveSentence ? 52 : 40
-                      }
-                      tint="dark"
-                      style={[
-                        styles.sentenceCard,
-
-                        isActiveSentence &&
-                          styles.sentenceCardActive,
-                      ]}
+                  return (
+                    <View
+                      key={sKey}
+                      onLayout={(e) => {
+                        sentenceYMap.current[
+                          idx
+                        ] =
+                          e.nativeEvent
+                            .layout.y;
+                      }}
                     >
-                      <View style={styles.sentenceTopRow}>
-                        <Text
-                          style={[
-                            styles.readerText,
+                      <BlurView
+                        intensity={
+                          isActiveSentence
+                            ? 52
+                            : 40
+                        }
+                        tint="dark"
+                        style={[
+                          styles.sentenceCard,
 
-                            {
-                              fontSize,
-                              lineHeight:
-                                fontSize * 1.65,
-                              flex: 1,
-                            },
-                          ]}
+                          isActiveSentence &&
+                            styles.sentenceCardActive,
+                        ]}
+                      >
+                        <View
+                          style={
+                            styles.sentenceTopRow
+                          }
                         >
-                          {tokens.map((token, tIdx) => {
-                            if (/^\s+$/.test(token)) {
-                              return token;
-                            }
+                          <Text
+                            style={[
+                              styles.readerText,
 
-                            const clean = token
-                              .replace(
-                                /[^a-zA-Z'-]/g,
-                                ''
-                              )
-                              .toLowerCase();
+                              {
+                                fontSize,
 
-                            const isSaved =
-                              !!savedWordsMap[clean];
+                                lineHeight:
+                                  fontSize *
+                                  1.65,
 
-                            // YOUTUBE: mevcut zamanlama.
-                            // NORMAL METİN: gerçek TTS zamanı.
-
-                            const isSpokenWord =
-                              isYouTubeText
-                                ? (
-                                    isActiveYouTubeSentence &&
-                                    activeWordTokenIdx === tIdx
+                                flex: 1,
+                              },
+                            ]}
+                          >
+                            {tokens.map(
+                              (
+                                token,
+                                tIdx
+                              ) => {
+                                if (
+                                  /^\s+$/.test(
+                                    token
                                   )
-                                : (
-                                    isActiveNaturalSentence &&
-                                    naturalActiveWordTokenIdx ===
-                                      tIdx
-                                  );
-
-                            return (
-                              <Text
-                                key={`${sKey}-${tIdx}`}
-                                onPress={() =>
-                                  handleWordPress(
-                                    token,
-                                    sentence
-                                  )
+                                ) {
+                                  return token;
                                 }
-                                style={[
-                                  isSaved &&
-                                    styles.highlightedWord,
 
-                                  isSpokenWord &&
-                                    styles.spokenWord,
-                                ]}
-                              >
-                                {token}
-                              </Text>
-                            );
-                          })}
-                        </Text>
+                                const clean =
+                                  token
+                                    .replace(
+                                      /[^a-zA-Z'-]/g,
+                                      ''
+                                    )
+                                    .toLowerCase();
 
-                        {/* HOPARLÖR İKONU KORUNUR */}
+                                const isSaved =
+                                  !!savedWordsMap[
+                                    clean
+                                  ];
 
-                        <TouchableOpacity
-                          style={[
-                            styles.sentenceSpeakBtn,
+                                const isSpokenWord =
+                                  isActiveSentence &&
+                                  activeWordTokenIdx ===
+                                    tIdx;
 
-                            isActiveSentence &&
-                              styles.sentenceSpeakBtnActive,
-                          ]}
-                          onPress={() =>
-                            handleSpeakOrSeekSentence(
-                              idx,
-                              sKey,
-                              sentence
-                            )
-                          }
-                          disabled={
-                            isYouTubeText &&
-                            isPlayingEdge
-                          }
-                          activeOpacity={0.7}
-                          accessibilityLabel={
-                            isYouTubeText
-                              ? 'Cümleden oynat'
-                              : isActiveNaturalSentence
-                                ? 'Seslendirmeyi durdur'
-                                : 'Cümleyi seslendir'
-                          }
-                        >
-                          {isPlayingEdge ? (
-                            <ActivityIndicator
-                              size="small"
-                              color="#FEF08A"
-                              style={{
-                                transform: [
-                                  { scale: 0.75 },
-                                ],
-                              }}
-                            />
-                          ) : (
-                            <Ionicons
-                              name={
-                                isYouTubeText
-                                  ? 'play'
-                                  : 'volume-medium'
+                                return (
+                                  <Text
+                                    key={
+                                      `${sKey}-${tIdx}`
+                                    }
+                                    onPress={() =>
+                                      handleWordPress(
+                                        token,
+                                        sentence
+                                      )
+                                    }
+                                    style={[
+                                      isSaved &&
+                                        styles.highlightedWord,
+
+                                      isSpokenWord &&
+                                        styles.spokenWord,
+                                    ]}
+                                  >
+                                    {token}
+                                  </Text>
+                                );
                               }
-                              size={17}
-                              color={
-                                isActiveSentence
-                                  ? '#2DD4BF'
-                                  : '#FEF08A'
-                              }
-                            />
-                          )}
-                        </TouchableOpacity>
-                      </View>
-
-                      {/* TÜRKÇE ÇEVİRİ */}
-
-                      <View style={styles.trSection}>
-                        <TouchableOpacity
-                          style={styles.trToggleBtn}
-                          onPress={() =>
-                            handleToggleSentenceTranslation(
-                              sKey,
-                              sentence
-                            )
-                          }
-                          activeOpacity={0.75}
-                        >
-                          <Ionicons
-                            name={
-                              isTrOpen
-                                ? 'eye-off-outline'
-                                : 'language-outline'
-                            }
-                            size={13}
-                            color="#C4B5FD"
-                          />
-
-                          <Text style={styles.trToggleText}>
-                            {isTrOpen
-                              ? 'Türkçe Çeviriyi Gizle'
-                              : 'Türkçe Çeviri'}
+                            )}
                           </Text>
 
-                          <Ionicons
-                            name={
-                              isTrOpen
-                                ? 'chevron-up'
-                                : 'chevron-down'
-                            }
-                            size={13}
-                            color="#C4B5FD"
-                          />
-                        </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[
+                              styles.sentenceSpeakBtn,
 
-                        {isTrOpen ? (
-                          isTrLoading ? (
-                            <ActivityIndicator
-                              size="small"
-                              color="#FEF08A"
-                              style={{
-                                marginTop: 8,
-                                alignSelf: 'flex-start',
-                              }}
+                              isActiveSentence &&
+                                styles.sentenceSpeakBtnActive,
+                            ]}
+                            onPress={() =>
+                              handleSpeakOrSeekSentence(
+                                idx,
+                                sKey,
+                                sentence
+                              )
+                            }
+                            disabled={
+                              isPlayingEdge
+                            }
+                            activeOpacity={0.7}
+                          >
+                            {isPlayingEdge ? (
+                              <ActivityIndicator
+                                size="small"
+                                color="#FEF08A"
+                                style={{
+                                  transform: [
+                                    {
+                                      scale: 0.75,
+                                    },
+                                  ],
+                                }}
+                              />
+                            ) : (
+                              <Ionicons
+                                name={
+                                  isYouTubeText
+                                    ? 'play'
+                                    : 'volume-medium'
+                                }
+                                size={17}
+                                color={
+                                  isActiveSentence
+                                    ? '#2DD4BF'
+                                    : '#FEF08A'
+                                }
+                              />
+                            )}
+                          </TouchableOpacity>
+                        </View>
+
+                        <View
+                          style={
+                            styles.trSection
+                          }
+                        >
+                          <TouchableOpacity
+                            style={
+                              styles.trToggleBtn
+                            }
+                            onPress={() =>
+                              handleToggleSentenceTranslation(
+                                sKey,
+                                sentence
+                              )
+                            }
+                            activeOpacity={0.75}
+                          >
+                            <Ionicons
+                              name={
+                                isTrOpen
+                                  ? 'eye-off-outline'
+                                  : 'language-outline'
+                              }
+                              size={13}
+                              color="#C4B5FD"
                             />
-                          ) : (
+
                             <Text
-                              style={styles.sentenceTrText}
+                              style={
+                                styles.trToggleText
+                              }
                             >
-                              {sentenceTranslations[sKey] ||
-                                'Çeviri bulunamadı.'}
+                              {isTrOpen
+                                ? 'Türkçe Çeviriyi Gizle'
+                                : 'Türkçe Çeviri'}
                             </Text>
-                          )
-                        ) : null}
-                      </View>
-                    </BlurView>
-                  </View>
-                );
-              })}
+
+                            <Ionicons
+                              name={
+                                isTrOpen
+                                  ? 'chevron-up'
+                                  : 'chevron-down'
+                              }
+                              size={13}
+                              color="#C4B5FD"
+                            />
+                          </TouchableOpacity>
+
+                          {isTrOpen ? (
+                            isTrLoading ? (
+                              <ActivityIndicator
+                                size="small"
+                                color="#FEF08A"
+                                style={{
+                                  marginTop: 8,
+
+                                  alignSelf:
+                                    'flex-start',
+                                }}
+                              />
+                            ) : (
+                              <Text
+                                style={
+                                  styles.sentenceTrText
+                                }
+                              >
+                                {sentenceTranslations[
+                                  sKey
+                                ] ||
+                                  'Çeviri bulunamadı.'}
+                              </Text>
+                            )
+                          ) : null}
+                        </View>
+                      </BlurView>
+                    </View>
+                  );
+                }
+              )}
             </ScrollView>
 
             <WordLookupModal
               visible={!!lookupTarget}
-              word={lookupTarget?.word || ''}
+              word={
+                lookupTarget?.word || ''
+              }
               contextSentence={
-                lookupTarget?.contextSentence || ''
+                lookupTarget
+                  ?.contextSentence || ''
               }
               initialLevel={
-                lookupTarget?.level || 'B2'
+                lookupTarget?.level ||
+                'B2'
               }
               initialTranslation={
-                lookupTarget?.translation || ''
+                lookupTarget
+                  ?.translation || ''
               }
               initialDefinition={
-                lookupTarget?.definition || ''
+                lookupTarget
+                  ?.definition || ''
               }
-              onClose={() => setLookupTarget(null)}
+              onClose={() =>
+                setLookupTarget(null)
+              }
               onWordSaved={() => {
                 if (lookupTarget?.word) {
                   const key =
-                    lookupTarget.word.toLowerCase();
+                    lookupTarget.word
+                      .toLowerCase();
 
-                  setSavedWordsMap((prev) => ({
-                    ...prev,
+                  setSavedWordsMap(
+                    (prev) => ({
+                      ...prev,
 
-                    [key]: {
-                      word: lookupTarget.word,
-                    },
-                  }));
+                      [key]: {
+                        word:
+                          lookupTarget.word,
+                      },
+                    })
+                  );
                 }
               }}
             />
-
           </SafeAreaView>
         </LinearGradient>
       </ImageBackground>
     );
   }
 
+
   // ====================================================
-  // METİNLERİM KÜTÜPHANE EKRANI
+  // YENİ METİNLERİM KÜTÜPHANE EKRANI
   // ====================================================
 
   const isNameDialog =
-    libraryDialog?.kind === 'createFolder' ||
-    libraryDialog?.kind === 'renameFolder' ||
-    libraryDialog?.kind === 'renameText';
+    libraryDialog?.kind ===
+      'createFolder' ||
+    libraryDialog?.kind ===
+      'renameFolder' ||
+    libraryDialog?.kind ===
+      'renameText';
+
 
   const dialogTitle =
-    libraryDialog?.kind === 'createFolder'
+    libraryDialog?.kind ===
+      'createFolder'
       ? 'Yeni Klasör'
-      : libraryDialog?.kind === 'renameFolder'
+      : libraryDialog?.kind ===
+          'renameFolder'
         ? 'Klasörü Yeniden Adlandır'
-        : libraryDialog?.kind === 'renameText'
+        : libraryDialog?.kind ===
+            'renameText'
           ? 'Metni Yeniden Adlandır'
-          : libraryDialog?.kind === 'moveText'
+          : libraryDialog?.kind ===
+              'moveText'
             ? 'Klasöre Taşı'
-            : libraryDialog?.kind === 'folderMenu'
+            : libraryDialog?.kind ===
+                'folderMenu'
               ? 'Klasör İşlemleri'
               : 'Metin İşlemleri';
+
 
   return (
     <ImageBackground
@@ -3155,7 +3484,9 @@ export default function TextsScreen() {
         ]}
         style={styles.overlay}
       >
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView
+          style={styles.container}
+        >
 
           {/* ÜST BAŞLIK */}
 
@@ -3176,7 +3507,9 @@ export default function TextsScreen() {
               </TouchableOpacity>
             ) : (
               <View
-                style={styles.iconButtonPlaceholder}
+                style={
+                  styles.iconButtonPlaceholder
+                }
               />
             )}
 
@@ -3192,10 +3525,12 @@ export default function TextsScreen() {
             <TouchableOpacity
               style={styles.addHeaderBtn}
               disabled={
-                !libraryReady || libraryBusy
+                !libraryReady ||
+                libraryBusy
               }
               onPress={() => {
                 setAddTextError('');
+
                 setShowAddModal(true);
               }}
               accessibilityLabel="Yeni metin ekle"
@@ -3208,15 +3543,20 @@ export default function TextsScreen() {
             </TouchableOpacity>
           </View>
 
+
           {!libraryReady ? (
-            <View style={styles.centerState}>
+            <View
+              style={styles.centerState}
+            >
               <Ionicons
                 name="folder-open-outline"
                 size={48}
                 color="#C4B5FD"
               />
 
-              <Text style={styles.stateTitle}>
+              <Text
+                style={styles.stateTitle}
+              >
                 Kütüphanem
               </Text>
 
@@ -3224,58 +3564,100 @@ export default function TextsScreen() {
                 style={styles.retryButton}
                 onPress={loadData}
               >
-                <Text style={styles.readPillText}>
+                <Text
+                  style={styles.readPillText}
+                >
                   Kütüphaneyi Yenile
                 </Text>
               </TouchableOpacity>
             </View>
           ) : (
             <ScrollView
-              contentContainerStyle={styles.scroll}
-              showsVerticalScrollIndicator={false}
+              contentContainerStyle={
+                styles.scroll
+              }
+              showsVerticalScrollIndicator={
+                false
+              }
             >
 
-              {/* KLASÖRLER */}
+              {/* ANA KLASÖR GÖRÜNÜMÜ */}
 
               {!activeFolder && (
                 <>
-                  <View style={styles.librarySummary}>
-                    <View style={styles.librarySummaryItem}>
+                  <View
+                    style={
+                      styles.librarySummary
+                    }
+                  >
+                    <View
+                      style={
+                        styles.librarySummaryItem
+                      }
+                    >
                       <Ionicons
                         name="folder-outline"
                         size={17}
                         color="#FEF08A"
                       />
 
-                      <Text style={styles.librarySummaryText}>
+                      <Text
+                        style={
+                          styles.librarySummaryText
+                        }
+                      >
                         {library.folders.length}
                         {' '}klasör
                       </Text>
                     </View>
 
-                    <View style={styles.summaryDivider} />
+                    <View
+                      style={
+                        styles.summaryDivider
+                      }
+                    />
 
-                    <View style={styles.librarySummaryItem}>
+                    <View
+                      style={
+                        styles.librarySummaryItem
+                      }
+                    >
                       <Ionicons
                         name="document-text-outline"
                         size={17}
                         color="#FEF08A"
                       />
 
-                      <Text style={styles.librarySummaryText}>
+                      <Text
+                        style={
+                          styles.librarySummaryText
+                        }
+                      >
                         {texts.length} metin
                       </Text>
                     </View>
                   </View>
 
-                  <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>
+                  <View
+                    style={
+                      styles.sectionHeader
+                    }
+                  >
+                    <Text
+                      style={
+                        styles.sectionTitle
+                      }
+                    >
                       Klasörlerim
                     </Text>
 
                     <TouchableOpacity
-                      style={styles.newFolderBtn}
-                      onPress={openCreateFolder}
+                      style={
+                        styles.newFolderBtn
+                      }
+                      onPress={
+                        openCreateFolder
+                      }
                       disabled={libraryBusy}
                       activeOpacity={0.75}
                     >
@@ -3285,7 +3667,11 @@ export default function TextsScreen() {
                         color="#FEF08A"
                       />
 
-                      <Text style={styles.newFolderText}>
+                      <Text
+                        style={
+                          styles.newFolderText
+                        }
+                      >
                         Yeni Klasör
                       </Text>
                     </TouchableOpacity>
@@ -3293,8 +3679,12 @@ export default function TextsScreen() {
 
                   {library.folders.length === 0 ? (
                     <TouchableOpacity
-                      style={styles.emptyFolderCard}
-                      onPress={openCreateFolder}
+                      style={
+                        styles.emptyFolderCard
+                      }
+                      onPress={
+                        openCreateFolder
+                      }
                       disabled={libraryBusy}
                       activeOpacity={0.8}
                     >
@@ -3304,87 +3694,136 @@ export default function TextsScreen() {
                         color="#FEF08A"
                       />
 
-                      <Text style={styles.emptyFolderTitle}>
+                      <Text
+                        style={
+                          styles.emptyFolderTitle
+                        }
+                      >
                         İlk klasörünü oluştur
                       </Text>
 
-                      <Text style={styles.emptyFolderSubtitle}>
+                      <Text
+                        style={
+                          styles.emptyFolderSubtitle
+                        }
+                      >
                         Kitaplarını ve okuma
                         metinlerini düzenle.
                       </Text>
                     </TouchableOpacity>
                   ) : (
-                    library.folders.map((folder) => (
-                      <BlurView
-                        key={folder.id}
-                        intensity={35}
-                        tint="dark"
-                        style={styles.folderCard}
-                      >
-                        <TouchableOpacity
-                          style={styles.folderMain}
-                          onPress={() =>
-                            setActiveFolderId(folder.id)
+                    library.folders.map(
+                      (folder) => (
+                        <BlurView
+                          key={folder.id}
+                          intensity={35}
+                          tint="dark"
+                          style={
+                            styles.folderCard
                           }
-                          disabled={libraryBusy}
-                          activeOpacity={0.75}
                         >
-                          <View style={styles.folderIconBox}>
+                          <TouchableOpacity
+                            style={
+                              styles.folderMain
+                            }
+                            onPress={() =>
+                              setActiveFolderId(
+                                folder.id
+                              )
+                            }
+                            disabled={
+                              libraryBusy
+                            }
+                            activeOpacity={0.75}
+                          >
+                            <View
+                              style={
+                                styles.folderIconBox
+                              }
+                            >
+                              <Ionicons
+                                name="folder"
+                                size={27}
+                                color="#FEF08A"
+                              />
+                            </View>
+
+                            <View
+                              style={
+                                styles.folderInfo
+                              }
+                            >
+                              <Text
+                                style={
+                                  styles.folderName
+                                }
+                                numberOfLines={2}
+                              >
+                                {folder.name}
+                              </Text>
+
+                              <Text
+                                style={
+                                  styles.folderCount
+                                }
+                              >
+                                {folderCounts[
+                                  folder.id
+                                ] || 0}
+                                {' '}metin
+                              </Text>
+                            </View>
+
                             <Ionicons
-                              name="folder"
-                              size={27}
+                              name="chevron-forward"
+                              size={18}
                               color="#FEF08A"
                             />
-                          </View>
+                          </TouchableOpacity>
 
-                          <View style={styles.folderInfo}>
-                            <Text
-                              style={styles.folderName}
-                              numberOfLines={2}
-                            >
-                              {folder.name}
-                            </Text>
-
-                            <Text style={styles.folderCount}>
-                              {folderCounts[folder.id] || 0}
-                              {' '}metin
-                            </Text>
-                          </View>
-
-                          <Ionicons
-                            name="chevron-forward"
-                            size={18}
-                            color="#FEF08A"
-                          />
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={styles.moreButton}
-                          onPress={() =>
-                            openFolderMenu(folder.id)
-                          }
-                          disabled={libraryBusy}
-                          accessibilityLabel={
-                            `${folder.name} klasör işlemleri`
-                          }
-                        >
-                          <Ionicons
-                            name="ellipsis-vertical"
-                            size={21}
-                            color="#C4B5FD"
-                          />
-                        </TouchableOpacity>
-                      </BlurView>
-                    ))
+                          <TouchableOpacity
+                            style={
+                              styles.moreButton
+                            }
+                            onPress={() =>
+                              openFolderMenu(
+                                folder.id
+                              )
+                            }
+                            disabled={
+                              libraryBusy
+                            }
+                            accessibilityLabel={
+                              `${folder.name} klasör işlemleri`
+                            }
+                          >
+                            <Ionicons
+                              name="ellipsis-vertical"
+                              size={21}
+                              color="#C4B5FD"
+                            />
+                          </TouchableOpacity>
+                        </BlurView>
+                      )
+                    )
                   )}
                 </>
               )}
 
-              {/* AÇIK KLASÖR */}
+
+              {/* AÇIK KLASÖRÜN ÜST ALANI */}
 
               {activeFolder && (
-                <View style={styles.activeFolderBanner}>
-                  <View style={styles.activeFolderIcon}>
+                <View
+                  style={
+                    styles.activeFolderBanner
+                  }
+                >
+                  <View
+                    style={
+                      styles.activeFolderIcon
+                    }
+                  >
                     <Ionicons
                       name="folder-open"
                       size={28}
@@ -3392,24 +3831,38 @@ export default function TextsScreen() {
                     />
                   </View>
 
-                  <View style={styles.folderInfo}>
+                  <View
+                    style={
+                      styles.folderInfo
+                    }
+                  >
                     <Text
-                      style={styles.activeFolderName}
+                      style={
+                        styles.activeFolderName
+                      }
                       numberOfLines={2}
                     >
                       {activeFolder.name}
                     </Text>
 
-                    <Text style={styles.folderCount}>
+                    <Text
+                      style={
+                        styles.folderCount
+                      }
+                    >
                       {visibleTexts.length}
                       {' '}kayıtlı metin
                     </Text>
                   </View>
 
                   <TouchableOpacity
-                    style={styles.moreButton}
+                    style={
+                      styles.moreButton
+                    }
                     onPress={() =>
-                      openFolderMenu(activeFolder.id)
+                      openFolderMenu(
+                        activeFolder.id
+                      )
                     }
                     disabled={libraryBusy}
                     accessibilityLabel="Klasör işlemleri"
@@ -3423,22 +3876,42 @@ export default function TextsScreen() {
                 </View>
               )}
 
-              {/* METİN LİSTESİ */}
 
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>
+              {/* METİN BAŞLIĞI */}
+
+              <View
+                style={
+                  styles.sectionHeader
+                }
+              >
+                <Text
+                  style={
+                    styles.sectionTitle
+                  }
+                >
                   {activeFolder
                     ? 'Klasördeki Metinler'
                     : 'Klasörlenmemiş Metinler'}
                 </Text>
 
-                <Text style={styles.sectionCount}>
+                <Text
+                  style={
+                    styles.sectionCount
+                  }
+                >
                   {visibleTexts.length}
                 </Text>
               </View>
 
+
+              {/* SADE METİN KARTLARI */}
+
               {visibleTexts.length === 0 ? (
-                <View style={styles.emptyTextsCard}>
+                <View
+                  style={
+                    styles.emptyTextsCard
+                  }
+                >
                   <Ionicons
                     name={
                       activeFolder
@@ -3449,7 +3922,11 @@ export default function TextsScreen() {
                     color="#C4B5FD"
                   />
 
-                  <Text style={styles.emptyTextsTitle}>
+                  <Text
+                    style={
+                      styles.emptyTextsTitle
+                    }
+                  >
                     {activeFolder
                       ? 'Bu klasör henüz boş'
                       : texts.length > 0
@@ -3457,7 +3934,11 @@ export default function TextsScreen() {
                         : 'Henüz kayıtlı metin yok'}
                   </Text>
 
-                  <Text style={styles.emptyTextsSubtitle}>
+                  <Text
+                    style={
+                      styles.emptyTextsSubtitle
+                    }
+                  >
                     {activeFolder
                       ? 'Metinlerin üç nokta menüsünden bu klasöre taşıyabilirsin.'
                       : texts.length > 0
@@ -3467,108 +3948,166 @@ export default function TextsScreen() {
 
                   {activeFolder && (
                     <TouchableOpacity
-                      style={styles.emptyBackBtn}
+                      style={
+                        styles.emptyBackBtn
+                      }
                       onPress={() =>
-                        setActiveFolderId(null)
+                        setActiveFolderId(
+                          null
+                        )
                       }
                     >
-                      <Text style={styles.readPillText}>
+                      <Text
+                        style={
+                          styles.readPillText
+                        }
+                      >
                         Metinlerime Dön
                       </Text>
                     </TouchableOpacity>
                   )}
                 </View>
               ) : (
-                visibleTexts.map((item) => (
-                  <BlurView
-                    key={item.id}
-                    intensity={35}
-                    tint="dark"
-                    style={styles.textCard}
-                  >
-                    <TouchableOpacity
-                      style={styles.textMain}
-                      activeOpacity={0.75}
-                      onPress={() => openReader(item)}
-                      disabled={libraryBusy}
-                    >
-                      <View style={styles.textIconBox}>
-                        <Ionicons
-                          name={
-                            item.videoId
-                              ? 'logo-youtube'
-                              : item.type === 'link'
-                                ? 'link'
-                                : 'document-text'
-                          }
-                          size={21}
-                          color={
-                            item.videoId
-                              ? '#2DD4BF'
-                              : '#FEF08A'
-                          }
-                        />
-                      </View>
-
-                      <Text
-                        style={styles.textTitle}
-                        numberOfLines={2}
-                      >
-                        {getTextDisplayName(item, library)}
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.readPill}
-                      onPress={() => openReader(item)}
-                      disabled={libraryBusy}
-                      activeOpacity={0.75}
-                    >
-                      <Text style={styles.readPillText}>
-                        {item.videoId ? 'İzle' : 'Oku'}
-                      </Text>
-
-                      <Ionicons
-                        name="chevron-forward"
-                        size={13}
-                        color="#FEF08A"
-                      />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.moreButton}
-                      onPress={() =>
-                        openTextMenu(item.id)
+                visibleTexts.map(
+                  (item) => (
+                    <BlurView
+                      key={item.id}
+                      intensity={35}
+                      tint="dark"
+                      style={
+                        styles.textCard
                       }
-                      disabled={libraryBusy}
-                      accessibilityLabel="Metin işlemleri"
                     >
-                      <Ionicons
-                        name="ellipsis-vertical"
-                        size={20}
-                        color="#C4B5FD"
-                      />
-                    </TouchableOpacity>
-                  </BlurView>
-                ))
+                      <TouchableOpacity
+                        style={
+                          styles.textMain
+                        }
+                        activeOpacity={0.75}
+                        onPress={() =>
+                          openReader(item)
+                        }
+                        disabled={
+                          libraryBusy
+                        }
+                      >
+                        <View
+                          style={
+                            styles.textIconBox
+                          }
+                        >
+                          <Ionicons
+                            name={
+                              item.sourceType === 'universal_video'
+                                ? 'film-outline'
+                                : item.videoId
+                                ? 'logo-youtube'
+                                : item.type ===
+                                    'link'
+                                  ? 'link'
+                                  : 'document-text'
+                            }
+                            size={21}
+                            color={
+                              (item.videoId || item.sourceType === 'universal_video')
+                                ? '#2DD4BF'
+                                : '#FEF08A'
+                            }
+                          />
+                        </View>
+
+                        <Text
+                          style={
+                            styles.textTitle
+                          }
+                          numberOfLines={2}
+                        >
+                          {getTextDisplayName(
+                            item,
+                            library
+                          )}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={
+                          styles.readPill
+                        }
+                        onPress={() =>
+                          openReader(item)
+                        }
+                        disabled={
+                          libraryBusy
+                        }
+                        activeOpacity={0.75}
+                      >
+                        <Text
+                          style={
+                            styles.readPillText
+                          }
+                        >
+                          {(item.videoId || item.sourceType === 'universal_video')
+                            ? 'İzle'
+                            : 'Oku'}
+                        </Text>
+
+                        <Ionicons
+                          name="chevron-forward"
+                          size={13}
+                          color="#FEF08A"
+                        />
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={
+                          styles.moreButton
+                        }
+                        onPress={() =>
+                          openTextMenu(
+                            item.id
+                          )
+                        }
+                        disabled={
+                          libraryBusy
+                        }
+                        accessibilityLabel={
+                          'Metin işlemleri'
+                        }
+                      >
+                        <Ionicons
+                          name="ellipsis-vertical"
+                          size={20}
+                          color="#C4B5FD"
+                        />
+                      </TouchableOpacity>
+                    </BlurView>
+                  )
+                )
               )}
+
             </ScrollView>
           )}
 
-          {/* YENİ METİN EKLEME MODALI */}
+
+          {/* ============================================
+              YENİ METİN EKLEME MODALI
+          ============================================ */}
 
           <Modal
             visible={showAddModal}
             transparent
             animationType="slide"
             onRequestClose={() => {
-              if (!libraryLockRef.current) {
+              if (
+                !libraryLockRef.current
+              ) {
                 setShowAddModal(false);
               }
             }}
           >
             <KeyboardAvoidingView
-              style={styles.modalBackdrop}
+              style={
+                styles.modalBackdrop
+              }
               behavior={
                 Platform.OS === 'ios'
                   ? 'padding'
@@ -3578,18 +4117,32 @@ export default function TextsScreen() {
               <BlurView
                 intensity={65}
                 tint="dark"
-                style={styles.lookupCard}
+                style={
+                  styles.lookupCard
+                }
               >
-                <View style={styles.lookupHeader}>
-                  <Text style={styles.lookupWordTitle}>
+                <View
+                  style={
+                    styles.lookupHeader
+                  }
+                >
+                  <Text
+                    style={
+                      styles.lookupWordTitle
+                    }
+                  >
                     Yeni Metin Ekle
                   </Text>
 
                   <TouchableOpacity
                     onPress={() =>
-                      setShowAddModal(false)
+                      setShowAddModal(
+                        false
+                      )
                     }
-                    disabled={libraryBusy}
+                    disabled={
+                      libraryBusy
+                    }
                   >
                     <Ionicons
                       name="close"
@@ -3600,14 +4153,22 @@ export default function TextsScreen() {
                 </View>
 
                 {activeFolder && (
-                  <View style={styles.destinationInfo}>
+                  <View
+                    style={
+                      styles.destinationInfo
+                    }
+                  >
                     <Ionicons
                       name="folder-outline"
                       size={17}
                       color="#FEF08A"
                     />
 
-                    <Text style={styles.destinationText}>
+                    <Text
+                      style={
+                        styles.destinationText
+                      }
+                    >
                       {activeFolder.name}
                       {' '}klasörüne kaydedilecek
                     </Text>
@@ -3620,8 +4181,12 @@ export default function TextsScreen() {
                   placeholderTextColor="#94A3B8"
                   value={newTitle}
                   maxLength={120}
-                  onChangeText={setNewTitle}
-                  editable={!libraryBusy}
+                  onChangeText={
+                    setNewTitle
+                  }
+                  editable={
+                    !libraryBusy
+                  }
                 />
 
                 <TextInput
@@ -3629,7 +4194,10 @@ export default function TextsScreen() {
                     styles.input,
                     {
                       height: 140,
-                      textAlignVertical: 'top',
+
+                      textAlignVertical:
+                        'top',
+
                       marginTop: 12,
                     },
                   ]}
@@ -3639,13 +4207,20 @@ export default function TextsScreen() {
                   value={newContent}
                   onChangeText={(value) => {
                     setNewContent(value);
+
                     setAddTextError('');
                   }}
-                  editable={!libraryBusy}
+                  editable={
+                    !libraryBusy
+                  }
                 />
 
                 {!!addTextError && (
-                  <Text style={styles.formError}>
+                  <Text
+                    style={
+                      styles.formError
+                    }
+                  >
                     {addTextError}
                   </Text>
                 )}
@@ -3657,8 +4232,12 @@ export default function TextsScreen() {
                     libraryBusy &&
                       styles.disabledButton,
                   ]}
-                  onPress={handleAddText}
-                  disabled={libraryBusy}
+                  onPress={
+                    handleAddText
+                  }
+                  disabled={
+                    libraryBusy
+                  }
                 >
                   {libraryBusy ? (
                     <ActivityIndicator
@@ -3673,7 +4252,11 @@ export default function TextsScreen() {
                     />
                   )}
 
-                  <Text style={styles.addWordBtnText}>
+                  <Text
+                    style={
+                      styles.addWordBtnText
+                    }
+                  >
                     Metinlerime Kaydet
                   </Text>
                 </TouchableOpacity>
@@ -3681,16 +4264,23 @@ export default function TextsScreen() {
             </KeyboardAvoidingView>
           </Modal>
 
-          {/* KÜTÜPHANE İŞLEM MODALI */}
+
+          {/* ============================================
+              KÜTÜPHANE İŞLEM MODALI
+          ============================================ */}
 
           <Modal
             visible={!!libraryDialog}
             transparent
             animationType="fade"
-            onRequestClose={closeLibraryDialog}
+            onRequestClose={
+              closeLibraryDialog
+            }
           >
             <KeyboardAvoidingView
-              style={styles.libraryModalBackdrop}
+              style={
+                styles.libraryModalBackdrop
+              }
               behavior={
                 Platform.OS === 'ios'
                   ? 'padding'
@@ -3700,19 +4290,39 @@ export default function TextsScreen() {
               <BlurView
                 intensity={65}
                 tint="dark"
-                style={styles.libraryModalCard}
+                style={
+                  styles.libraryModalCard
+                }
               >
-                <View style={styles.modalHandle} />
+                <View
+                  style={
+                    styles.modalHandle
+                  }
+                />
 
-                <View style={styles.lookupHeader}>
-                  <Text style={styles.libraryModalTitle}>
+                <View
+                  style={
+                    styles.lookupHeader
+                  }
+                >
+                  <Text
+                    style={
+                      styles.libraryModalTitle
+                    }
+                  >
                     {dialogTitle}
                   </Text>
 
                   <TouchableOpacity
-                    onPress={closeLibraryDialog}
-                    disabled={libraryBusy}
-                    style={styles.modalCloseButton}
+                    onPress={
+                      closeLibraryDialog
+                    }
+                    disabled={
+                      libraryBusy
+                    }
+                    style={
+                      styles.modalCloseButton
+                    }
                   >
                     <Ionicons
                       name="close"
@@ -3722,15 +4332,20 @@ export default function TextsScreen() {
                   </TouchableOpacity>
                 </View>
 
+
                 {/* İSİM GİRME PANELİ */}
 
                 {isNameDialog && (
                   <>
-                    <View style={styles.dialogIconCircle}>
+                    <View
+                      style={
+                        styles.dialogIconCircle
+                      }
+                    >
                       <Ionicons
                         name={
                           libraryDialog?.kind ===
-                          'renameText'
+                            'renameText'
                             ? 'create-outline'
                             : 'folder-outline'
                         }
@@ -3739,47 +4354,81 @@ export default function TextsScreen() {
                       />
                     </View>
 
-                    <Text style={styles.dialogDescription}>
-                      {libraryDialog?.kind === 'createFolder'
+                    <Text
+                      style={
+                        styles.dialogDescription
+                      }
+                    >
+                      {libraryDialog?.kind ===
+                        'createFolder'
                         ? 'Kitaplarını, bölümlerini ve okuma metinlerini düzenlemek için bir klasör oluştur.'
-                        : libraryDialog?.kind === 'renameFolder'
+                        : libraryDialog?.kind ===
+                            'renameFolder'
                           ? 'Klasörüne yeni bir isim ver. İçindeki metinler korunacak.'
                           : 'Bu metni kütüphanende görmek istediğin şekilde isimlendir.'}
                     </Text>
 
                     <TextInput
-                      style={styles.input}
-                      value={dialogInput}
-                      onChangeText={(value) => {
-                        setDialogInput(value);
-                        setDialogError('');
+                      style={
+                        styles.input
+                      }
+                      value={
+                        dialogInput
+                      }
+                      onChangeText={(
+                        value
+                      ) => {
+                        setDialogInput(
+                          value
+                        );
+
+                        setDialogError(
+                          ''
+                        );
                       }}
                       placeholder={
-                        libraryDialog?.kind === 'renameText'
+                        libraryDialog?.kind ===
+                          'renameText'
                           ? 'Örn. Bölüm 1'
                           : 'Örn. Liar Liar'
                       }
                       placeholderTextColor="#94A3B8"
                       maxLength={120}
-                      editable={!libraryBusy}
+                      editable={
+                        !libraryBusy
+                      }
                       selectTextOnFocus
                       returnKeyType="done"
-                      onSubmitEditing={handleSaveDialog}
+                      onSubmitEditing={
+                        handleSaveDialog
+                      }
                     />
 
                     {!!dialogError && (
-                      <Text style={styles.formError}>
+                      <Text
+                        style={
+                          styles.formError
+                        }
+                      >
                         {dialogError}
                       </Text>
                     )}
 
-                    <View style={styles.modalActionRow}>
+                    <View
+                      style={
+                        styles.modalActionRow
+                      }
+                    >
                       <TouchableOpacity
                         style={
                           styles.secondaryModalButton
                         }
-                        onPress={closeLibraryDialog}
-                        disabled={libraryBusy}
+                        onPress={
+                          closeLibraryDialog
+                        }
+                        disabled={
+                          libraryBusy
+                        }
                       >
                         <Text
                           style={
@@ -3797,8 +4446,12 @@ export default function TextsScreen() {
                           libraryBusy &&
                             styles.disabledButton,
                         ]}
-                        onPress={handleSaveDialog}
-                        disabled={libraryBusy}
+                        onPress={
+                          handleSaveDialog
+                        }
+                        disabled={
+                          libraryBusy
+                        }
                       >
                         {libraryBusy ? (
                           <ActivityIndicator
@@ -3813,8 +4466,13 @@ export default function TextsScreen() {
                           />
                         )}
 
-                        <Text style={styles.addWordBtnText}>
-                          {libraryDialog?.kind === 'createFolder'
+                        <Text
+                          style={
+                            styles.addWordBtnText
+                          }
+                        >
+                          {libraryDialog?.kind ===
+                            'createFolder'
                             ? 'Oluştur'
                             : 'Kaydet'}
                         </Text>
@@ -3823,397 +4481,606 @@ export default function TextsScreen() {
                   </>
                 )}
 
-                {/* METİN İŞLEMLERİ */}
 
-                {libraryDialog?.kind === 'textMenu' &&
-                dialogText && (
-                  <>
-                    <View style={styles.menuTargetCard}>
-                      <Ionicons
-                        name={
-                          dialogText.videoId
-                            ? 'logo-youtube'
-                            : 'document-text'
+                {/* METİN İŞLEMLERİ MENÜSÜ */}
+
+                {libraryDialog?.kind ===
+                  'textMenu' &&
+                  dialogText && (
+                    <>
+                      <View
+                        style={
+                          styles.menuTargetCard
                         }
-                        size={25}
-                        color={
-                          dialogText.videoId
-                            ? '#2DD4BF'
-                            : '#FEF08A'
-                        }
-                      />
-
-                      <Text
-                        style={styles.menuTargetTitle}
-                        numberOfLines={3}
                       >
-                        {getTextDisplayName(
-                          dialogText,
-                          library
-                        )}
-                      </Text>
-                    </View>
-
-                    <TouchableOpacity
-                      style={styles.menuRow}
-                      onPress={() =>
-                        openRenameText(dialogText)
-                      }
-                    >
-                      <View style={styles.menuIconBox}>
                         <Ionicons
-                          name="create-outline"
-                          size={21}
-                          color="#FEF08A"
+                          name={
+                            dialogText.sourceType === 'universal_video'
+                              ? 'film-outline'
+                              : dialogText.videoId
+                              ? 'logo-youtube'
+                              : 'document-text'
+                          }
+                          size={25}
+                          color={
+                            (dialogText.videoId || dialogText.sourceType === 'universal_video')
+                              ? '#2DD4BF'
+                              : '#FEF08A'
+                          }
                         />
-                      </View>
 
-                      <View style={styles.menuTextWrap}>
-                        <Text style={styles.menuTitle}>
-                          Yeniden Adlandır
-                        </Text>
-
-                        <Text style={styles.menuSubtitle}>
-                          Metnin görünen ismini değiştir
-                        </Text>
-                      </View>
-
-                      <Ionicons
-                        name="chevron-forward"
-                        size={17}
-                        color="#C4B5FD"
-                      />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.menuRow}
-                      onPress={() =>
-                        openMoveText(dialogText.id)
-                      }
-                    >
-                      <View style={styles.menuIconBox}>
-                        <Ionicons
-                          name="folder-open-outline"
-                          size={21}
-                          color="#FEF08A"
-                        />
-                      </View>
-
-                      <View style={styles.menuTextWrap}>
-                        <Text style={styles.menuTitle}>
-                          Klasöre Taşı
-                        </Text>
-
-                        <Text style={styles.menuSubtitle}>
-                          Metni istediğin klasöre yerleştir
-                        </Text>
-                      </View>
-
-                      <Ionicons
-                        name="chevron-forward"
-                        size={17}
-                        color="#C4B5FD"
-                      />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.menuRow,
-                        styles.dangerMenuRow,
-                      ]}
-                      onPress={() =>
-                        handleDeleteText(dialogText.id)
-                      }
-                    >
-                      <View style={styles.dangerMenuIcon}>
-                        <Ionicons
-                          name="trash-outline"
-                          size={21}
-                          color="#FB7185"
-                        />
-                      </View>
-
-                      <View style={styles.menuTextWrap}>
-                        <Text style={styles.dangerMenuTitle}>
-                          Metni Sil
-                        </Text>
-
-                        <Text style={styles.menuSubtitle}>
-                          Kütüphaneden kaldır
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  </>
-                )}
-
-                {/* KLASÖR İŞLEMLERİ */}
-
-                {libraryDialog?.kind === 'folderMenu' &&
-                dialogFolder && (
-                  <>
-                    <View style={styles.menuTargetCard}>
-                      <Ionicons
-                        name="folder"
-                        size={27}
-                        color="#FEF08A"
-                      />
-
-                      <View style={styles.menuTextWrap}>
-                        <Text style={styles.menuTargetTitle}>
-                          {dialogFolder.name}
-                        </Text>
-
-                        <Text style={styles.menuSubtitle}>
-                          {folderCounts[dialogFolder.id] || 0}
-                          {' '}metin
-                        </Text>
-                      </View>
-                    </View>
-
-                    <TouchableOpacity
-                      style={styles.menuRow}
-                      onPress={() =>
-                        openRenameFolder(dialogFolder)
-                      }
-                    >
-                      <View style={styles.menuIconBox}>
-                        <Ionicons
-                          name="create-outline"
-                          size={21}
-                          color="#FEF08A"
-                        />
-                      </View>
-
-                      <View style={styles.menuTextWrap}>
-                        <Text style={styles.menuTitle}>
-                          Yeniden Adlandır
-                        </Text>
-
-                        <Text style={styles.menuSubtitle}>
-                          Klasörün ismini değiştir
-                        </Text>
-                      </View>
-
-                      <Ionicons
-                        name="chevron-forward"
-                        size={17}
-                        color="#C4B5FD"
-                      />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.menuRow,
-                        styles.dangerMenuRow,
-                      ]}
-                      onPress={() =>
-                        handleDeleteFolder(dialogFolder)
-                      }
-                    >
-                      <View style={styles.dangerMenuIcon}>
-                        <Ionicons
-                          name="trash-outline"
-                          size={21}
-                          color="#FB7185"
-                        />
-                      </View>
-
-                      <View style={styles.menuTextWrap}>
-                        <Text style={styles.dangerMenuTitle}>
-                          Klasörü Sil
-                        </Text>
-
-                        <Text style={styles.menuSubtitle}>
-                          İçindeki metinler korunacak
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  </>
-                )}
-
-                {/* KLASÖRE TAŞIMA */}
-
-                {libraryDialog?.kind === 'moveText' &&
-                dialogText && (
-                  <>
-                    <Text style={styles.dialogDescription}>
-                      Metnin hangi klasörde
-                      bulunmasını istiyorsun?
-                    </Text>
-
-                    <View style={styles.menuTargetCard}>
-                      <Ionicons
-                        name="document-text"
-                        size={23}
-                        color="#FEF08A"
-                      />
-
-                      <Text
-                        style={styles.menuTargetTitle}
-                        numberOfLines={2}
-                      >
-                        {getTextDisplayName(
-                          dialogText,
-                          library
-                        )}
-                      </Text>
-                    </View>
-
-                    <ScrollView
-                      style={styles.folderPickerScroll}
-                      showsVerticalScrollIndicator={false}
-                      keyboardShouldPersistTaps="handled"
-                    >
-                      <TouchableOpacity
-                        style={[
-                          styles.folderChoice,
-
-                          !getTextFolderId(
-                            dialogText.id,
+                        <Text
+                          style={
+                            styles.menuTargetTitle
+                          }
+                          numberOfLines={3}
+                        >
+                          {getTextDisplayName(
+                            dialogText,
                             library
-                          ) &&
-                            styles.folderChoiceActive,
-                        ]}
+                          )}
+                        </Text>
+                      </View>
+
+                      <TouchableOpacity
+                        style={
+                          styles.menuRow
+                        }
                         onPress={() =>
-                          handleMoveText(
-                            dialogText.id,
-                            null
+                          openRenameText(
+                            dialogText
                           )
                         }
-                        disabled={libraryBusy}
                       >
-                        <Ionicons
-                          name="home-outline"
-                          size={23}
-                          color="#C4B5FD"
-                        />
-
-                        <View style={styles.menuTextWrap}>
-                          <Text style={styles.menuTitle}>
-                            Metinlerim
-                          </Text>
-
-                          <Text style={styles.menuSubtitle}>
-                            Klasörlenmemiş ana liste
-                          </Text>
-                        </View>
-
-                        {!getTextFolderId(
-                          dialogText.id,
-                          library
-                        ) && (
+                        <View
+                          style={
+                            styles.menuIconBox
+                          }
+                        >
                           <Ionicons
-                            name="checkmark-circle"
+                            name="create-outline"
                             size={21}
                             color="#FEF08A"
                           />
-                        )}
+                        </View>
+
+                        <View
+                          style={
+                            styles.menuTextWrap
+                          }
+                        >
+                          <Text
+                            style={
+                              styles.menuTitle
+                            }
+                          >
+                            Yeniden Adlandır
+                          </Text>
+
+                          <Text
+                            style={
+                              styles.menuSubtitle
+                            }
+                          >
+                            Metnin görünen
+                            ismini değiştir
+                          </Text>
+                        </View>
+
+                        <Ionicons
+                          name="chevron-forward"
+                          size={17}
+                          color="#C4B5FD"
+                        />
                       </TouchableOpacity>
 
-                      {library.folders.map((folder) => {
-                        const isCurrent =
-                          getTextFolderId(
+                      <TouchableOpacity
+                        style={
+                          styles.menuRow
+                        }
+                        onPress={() =>
+                          openMoveText(
+                            dialogText.id
+                          )
+                        }
+                      >
+                        <View
+                          style={
+                            styles.menuIconBox
+                          }
+                        >
+                          <Ionicons
+                            name="folder-open-outline"
+                            size={21}
+                            color="#FEF08A"
+                          />
+                        </View>
+
+                        <View
+                          style={
+                            styles.menuTextWrap
+                          }
+                        >
+                          <Text
+                            style={
+                              styles.menuTitle
+                            }
+                          >
+                            Klasöre Taşı
+                          </Text>
+
+                          <Text
+                            style={
+                              styles.menuSubtitle
+                            }
+                          >
+                            Metni istediğin
+                            klasöre yerleştir
+                          </Text>
+                        </View>
+
+                        <Ionicons
+                          name="chevron-forward"
+                          size={17}
+                          color="#C4B5FD"
+                        />
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.menuRow,
+                          styles.dangerMenuRow,
+                        ]}
+                        onPress={() =>
+                          handleDeleteText(
+                            dialogText.id
+                          )
+                        }
+                      >
+                        <View
+                          style={
+                            styles.dangerMenuIcon
+                          }
+                        >
+                          <Ionicons
+                            name="trash-outline"
+                            size={21}
+                            color="#FB7185"
+                          />
+                        </View>
+
+                        <View
+                          style={
+                            styles.menuTextWrap
+                          }
+                        >
+                          <Text
+                            style={
+                              styles.dangerMenuTitle
+                            }
+                          >
+                            Metni Sil
+                          </Text>
+
+                          <Text
+                            style={
+                              styles.menuSubtitle
+                            }
+                          >
+                            Kütüphaneden kaldır
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    </>
+                  )}
+
+
+                {/* KLASÖR İŞLEMLERİ MENÜSÜ */}
+
+                {libraryDialog?.kind ===
+                  'folderMenu' &&
+                  dialogFolder && (
+                    <>
+                      <View
+                        style={
+                          styles.menuTargetCard
+                        }
+                      >
+                        <Ionicons
+                          name="folder"
+                          size={27}
+                          color="#FEF08A"
+                        />
+
+                        <View
+                          style={
+                            styles.menuTextWrap
+                          }
+                        >
+                          <Text
+                            style={
+                              styles.menuTargetTitle
+                            }
+                          >
+                            {dialogFolder.name}
+                          </Text>
+
+                          <Text
+                            style={
+                              styles.menuSubtitle
+                            }
+                          >
+                            {folderCounts[
+                              dialogFolder.id
+                            ] || 0}
+                            {' '}metin
+                          </Text>
+                        </View>
+                      </View>
+
+                      <TouchableOpacity
+                        style={
+                          styles.menuRow
+                        }
+                        onPress={() =>
+                          openRenameFolder(
+                            dialogFolder
+                          )
+                        }
+                      >
+                        <View
+                          style={
+                            styles.menuIconBox
+                          }
+                        >
+                          <Ionicons
+                            name="create-outline"
+                            size={21}
+                            color="#FEF08A"
+                          />
+                        </View>
+
+                        <View
+                          style={
+                            styles.menuTextWrap
+                          }
+                        >
+                          <Text
+                            style={
+                              styles.menuTitle
+                            }
+                          >
+                            Yeniden Adlandır
+                          </Text>
+
+                          <Text
+                            style={
+                              styles.menuSubtitle
+                            }
+                          >
+                            Klasörün ismini
+                            değiştir
+                          </Text>
+                        </View>
+
+                        <Ionicons
+                          name="chevron-forward"
+                          size={17}
+                          color="#C4B5FD"
+                        />
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.menuRow,
+                          styles.dangerMenuRow,
+                        ]}
+                        onPress={() =>
+                          handleDeleteFolder(
+                            dialogFolder
+                          )
+                        }
+                      >
+                        <View
+                          style={
+                            styles.dangerMenuIcon
+                          }
+                        >
+                          <Ionicons
+                            name="trash-outline"
+                            size={21}
+                            color="#FB7185"
+                          />
+                        </View>
+
+                        <View
+                          style={
+                            styles.menuTextWrap
+                          }
+                        >
+                          <Text
+                            style={
+                              styles.dangerMenuTitle
+                            }
+                          >
+                            Klasörü Sil
+                          </Text>
+
+                          <Text
+                            style={
+                              styles.menuSubtitle
+                            }
+                          >
+                            İçindeki metinler
+                            korunacak
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    </>
+                  )}
+
+
+                {/* KLASÖRE TAŞIMA PANELİ */}
+
+                {libraryDialog?.kind ===
+                  'moveText' &&
+                  dialogText && (
+                    <>
+                      <Text
+                        style={
+                          styles.dialogDescription
+                        }
+                      >
+                        Metnin hangi klasörde
+                        bulunmasını istiyorsun?
+                      </Text>
+
+                      <View
+                        style={
+                          styles.menuTargetCard
+                        }
+                      >
+                        <Ionicons
+                          name="document-text"
+                          size={23}
+                          color="#FEF08A"
+                        />
+
+                        <Text
+                          style={
+                            styles.menuTargetTitle
+                          }
+                          numberOfLines={2}
+                        >
+                          {getTextDisplayName(
+                            dialogText,
+                            library
+                          )}
+                        </Text>
+                      </View>
+
+                      <ScrollView
+                        style={
+                          styles.folderPickerScroll
+                        }
+                        showsVerticalScrollIndicator={
+                          false
+                        }
+                        keyboardShouldPersistTaps="handled"
+                      >
+                        <TouchableOpacity
+                          style={[
+                            styles.folderChoice,
+
+                            !getTextFolderId(
+                              dialogText.id,
+                              library
+                            ) &&
+                              styles.folderChoiceActive,
+                          ]}
+                          onPress={() =>
+                            handleMoveText(
+                              dialogText.id,
+                              null
+                            )
+                          }
+                          disabled={
+                            libraryBusy
+                          }
+                        >
+                          <Ionicons
+                            name="home-outline"
+                            size={23}
+                            color="#C4B5FD"
+                          />
+
+                          <View
+                            style={
+                              styles.menuTextWrap
+                            }
+                          >
+                            <Text
+                              style={
+                                styles.menuTitle
+                              }
+                            >
+                              Metinlerim
+                            </Text>
+
+                            <Text
+                              style={
+                                styles.menuSubtitle
+                              }
+                            >
+                              Klasörlenmemiş
+                              ana liste
+                            </Text>
+                          </View>
+
+                          {!getTextFolderId(
                             dialogText.id,
                             library
-                          ) === folder.id;
-
-                        return (
-                          <TouchableOpacity
-                            key={folder.id}
-                            style={[
-                              styles.folderChoice,
-
-                              isCurrent &&
-                                styles.folderChoiceActive,
-                            ]}
-                            onPress={() =>
-                              handleMoveText(
-                                dialogText.id,
-                                folder.id
-                              )
-                            }
-                            disabled={libraryBusy}
-                          >
+                          ) && (
                             <Ionicons
-                              name="folder"
-                              size={23}
+                              name="checkmark-circle"
+                              size={21}
                               color="#FEF08A"
                             />
+                          )}
+                        </TouchableOpacity>
 
-                            <View style={styles.menuTextWrap}>
-                              <Text
-                                style={styles.menuTitle}
-                                numberOfLines={2}
+                        {library.folders.map(
+                          (folder) => {
+                            const isCurrent =
+                              getTextFolderId(
+                                dialogText.id,
+                                library
+                              ) === folder.id;
+
+                            return (
+                              <TouchableOpacity
+                                key={folder.id}
+                                style={[
+                                  styles.folderChoice,
+
+                                  isCurrent &&
+                                    styles.folderChoiceActive,
+                                ]}
+                                onPress={() =>
+                                  handleMoveText(
+                                    dialogText.id,
+                                    folder.id
+                                  )
+                                }
+                                disabled={
+                                  libraryBusy
+                                }
                               >
-                                {folder.name}
-                              </Text>
+                                <Ionicons
+                                  name="folder"
+                                  size={23}
+                                  color="#FEF08A"
+                                />
 
-                              <Text style={styles.menuSubtitle}>
-                                {folderCounts[folder.id] || 0}
-                                {' '}metin
-                              </Text>
-                            </View>
+                                <View
+                                  style={
+                                    styles.menuTextWrap
+                                  }
+                                >
+                                  <Text
+                                    style={
+                                      styles.menuTitle
+                                    }
+                                    numberOfLines={2}
+                                  >
+                                    {folder.name}
+                                  </Text>
 
-                            {isCurrent ? (
-                              <Ionicons
-                                name="checkmark-circle"
-                                size={21}
-                                color="#FEF08A"
-                              />
-                            ) : (
-                              <Ionicons
-                                name="chevron-forward"
-                                size={16}
-                                color="#C4B5FD"
-                              />
-                            )}
-                          </TouchableOpacity>
-                        );
-                      })}
+                                  <Text
+                                    style={
+                                      styles.menuSubtitle
+                                    }
+                                  >
+                                    {folderCounts[
+                                      folder.id
+                                    ] || 0}
+                                    {' '}metin
+                                  </Text>
+                                </View>
 
-                      {library.folders.length === 0 && (
-                        <Text style={styles.noFoldersHint}>
-                          Henüz klasörün yok.
-                          Metinlerim ekranından
-                          yeni bir klasör oluşturabilirsin.
+                                {isCurrent ? (
+                                  <Ionicons
+                                    name="checkmark-circle"
+                                    size={21}
+                                    color="#FEF08A"
+                                  />
+                                ) : (
+                                  <Ionicons
+                                    name="chevron-forward"
+                                    size={16}
+                                    color="#C4B5FD"
+                                  />
+                                )}
+                              </TouchableOpacity>
+                            );
+                          }
+                        )}
+
+                        {library.folders.length ===
+                          0 && (
+                            <Text
+                              style={
+                                styles.noFoldersHint
+                              }
+                            >
+                              Henüz klasörün yok.
+                              Metinlerim ekranından
+                              yeni bir klasör
+                              oluşturabilirsin.
+                            </Text>
+                          )}
+                      </ScrollView>
+
+                      {!!dialogError && (
+                        <Text
+                          style={
+                            styles.formError
+                          }
+                        >
+                          {dialogError}
                         </Text>
                       )}
-                    </ScrollView>
 
-                    {!!dialogError && (
-                      <Text style={styles.formError}>
-                        {dialogError}
-                      </Text>
-                    )}
+                      {libraryBusy && (
+                        <ActivityIndicator
+                          size="small"
+                          color="#FEF08A"
+                          style={{
+                            marginTop: 12,
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
 
-                    {libraryBusy && (
-                      <ActivityIndicator
-                        size="small"
-                        color="#FEF08A"
-                        style={{ marginTop: 12 }}
-                      />
-                    )}
-                  </>
-                )}
               </BlurView>
             </KeyboardAvoidingView>
           </Modal>
 
-          {/* ÖZEL LEXIFY UYARI PANELİ */}
+
+          {/* MEVCUT ÖZEL LEXIFY UYARI PANELİ */}
 
           <LexifyAlertModal
-            visible={alertState.visible}
-            title={alertState.title}
-            message={alertState.message}
-            variant={alertState.variant}
-            icon={alertState.icon}
-            confirmText={alertState.confirmText}
-            cancelText={alertState.cancelText}
+            visible={
+              alertState.visible
+            }
+            title={
+              alertState.title
+            }
+            message={
+              alertState.message
+            }
+            variant={
+              alertState.variant
+            }
+            icon={
+              alertState.icon
+            }
+            confirmText={
+              alertState.confirmText
+            }
+            cancelText={
+              alertState.cancelText
+            }
             confirmDestructive={
               alertState.confirmDestructive
             }
-            onConfirm={alertState.onConfirm}
-            onCancel={alertState.onCancel}
+            onConfirm={
+              alertState.onConfirm
+            }
+            onCancel={
+              alertState.onCancel
+            }
           />
 
         </SafeAreaView>
@@ -4222,11 +5089,13 @@ export default function TextsScreen() {
   );
 }
 
+
 // ======================================================
 // STİLLER
 // ======================================================
 
 const styles = StyleSheet.create({
+
   backgroundImage: {
     flex: 1,
     width: '100%',
@@ -4239,9 +5108,15 @@ const styles = StyleSheet.create({
 
   container: {
     flex: 1,
+
     paddingTop:
-      Platform.OS === 'android' ? 36 : 8,
+      Platform.OS === 'android'
+        ? 36
+        : 8,
   },
+
+
+  // ÜST BAŞLIK
 
   header: {
     flexDirection: 'row',
@@ -4297,7 +5172,8 @@ const styles = StyleSheet.create({
   },
 
   retryButton: {
-    backgroundColor: 'rgba(254,240,138,0.12)',
+    backgroundColor:
+      'rgba(254,240,138,0.12)',
     paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: 12,
@@ -4309,18 +5185,25 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
 
+
   // KÜTÜPHANE ÖZETİ
 
   librarySummary: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(196,181,253,0.08)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.08)',
+
     borderRadius: 13,
     paddingVertical: 12,
     marginBottom: 18,
+
     borderWidth: 1,
-    borderColor: 'rgba(196,181,253,0.12)',
+
+    borderColor:
+      'rgba(196,181,253,0.12)',
   },
 
   librarySummaryItem: {
@@ -4339,8 +5222,13 @@ const styles = StyleSheet.create({
   summaryDivider: {
     width: 1,
     height: 17,
-    backgroundColor: 'rgba(196,181,253,0.22)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.22)',
   },
+
+
+  // BÖLÜM BAŞLIKLARI
 
   sectionHeader: {
     flexDirection: 'row',
@@ -4361,7 +5249,10 @@ const styles = StyleSheet.create({
   sectionCount: {
     color: '#C4B5FD',
     fontSize: 12,
-    backgroundColor: 'rgba(196,181,253,0.12)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.12)',
+
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 9,
@@ -4371,7 +5262,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(254,240,138,0.1)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.1)',
+
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -4383,19 +5277,27 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
+
   // KLASÖR KARTLARI
 
   folderCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(35,20,56,0.58)',
+
+    backgroundColor:
+      'rgba(35,20,56,0.58)',
+
     paddingVertical: 12,
     paddingLeft: 13,
     paddingRight: 7,
+
     borderRadius: 18,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: 'rgba(254,240,138,0.24)',
+
+    borderColor:
+      'rgba(254,240,138,0.24)',
+
     overflow: 'hidden',
   },
 
@@ -4410,7 +5312,10 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 13,
-    backgroundColor: 'rgba(254,240,138,0.1)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.1)',
+
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4441,14 +5346,23 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
 
+
+  // BOŞ KLASÖR ALANI
+
   emptyFolderCard: {
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderColor: 'rgba(254,240,138,0.28)',
-    backgroundColor: 'rgba(30,15,50,0.25)',
+
+    borderColor:
+      'rgba(254,240,138,0.28)',
+
+    backgroundColor:
+      'rgba(30,15,50,0.25)',
+
     borderRadius: 18,
     paddingVertical: 22,
     paddingHorizontal: 15,
+
     alignItems: 'center',
     marginBottom: 12,
   },
@@ -4468,13 +5382,22 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
 
+
+  // AÇIK KLASÖR
+
   activeFolderBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 13,
-    backgroundColor: 'rgba(254,240,138,0.07)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.07)',
+
     borderWidth: 1,
-    borderColor: 'rgba(254,240,138,0.2)',
+
+    borderColor:
+      'rgba(254,240,138,0.2)',
+
     borderRadius: 18,
     padding: 15,
     marginBottom: 14,
@@ -4484,7 +5407,10 @@ const styles = StyleSheet.create({
     width: 49,
     height: 49,
     borderRadius: 14,
-    backgroundColor: 'rgba(254,240,138,0.12)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.12)',
+
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -4495,20 +5421,29 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
 
-  // SADE METİN KARTLARI
+
+  // YENİ SADE METİN KARTLARI
 
   textCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(30,15,50,0.45)',
+
+    backgroundColor:
+      'rgba(30,15,50,0.45)',
+
     paddingVertical: 13,
     paddingLeft: 12,
     paddingRight: 6,
+
     minHeight: 72,
+
     borderRadius: 17,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: 'rgba(254,240,138,0.22)',
+
+    borderColor:
+      'rgba(254,240,138,0.22)',
+
     overflow: 'hidden',
   },
 
@@ -4524,7 +5459,10 @@ const styles = StyleSheet.create({
     width: 32,
     height: 34,
     borderRadius: 9,
-    backgroundColor: 'rgba(254,240,138,0.07)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.07)',
+
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4541,7 +5479,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(254,240,138,0.14)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.14)',
+
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
@@ -4552,6 +5493,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: 'bold',
   },
+
+
+  // BOŞ METİN ALANI
 
   emptyTextsCard: {
     alignItems: 'center',
@@ -4581,10 +5525,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: 'rgba(254,240,138,0.1)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.1)',
   },
 
-  // OKUYUCU
+
+  // MEVCUT OKUYUCU STİLLERİ
 
   readerHeader: {
     flexDirection: 'row',
@@ -4597,7 +5544,10 @@ const styles = StyleSheet.create({
 
   iconButton: {
     padding: 8,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+
+    backgroundColor:
+      'rgba(255,255,255,0.08)',
+
     borderRadius: 12,
   },
 
@@ -4614,12 +5564,16 @@ const styles = StyleSheet.create({
   },
 
   fontBtn: {
-    backgroundColor: 'rgba(254,240,138,0.14)',
+    backgroundColor:
+      'rgba(254,240,138,0.14)',
+
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(254,240,138,0.3)',
+
+    borderColor:
+      'rgba(254,240,138,0.3)',
   },
 
   fontBtnText: {
@@ -4628,7 +5582,8 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
 
-  // YOUTUBE OYNATICISI
+
+  // MEVCUT YOUTUBE OYNATICISI
 
   youtubeWrapper: {
     paddingHorizontal: 18,
@@ -4639,7 +5594,10 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(45,212,191,0.45)',
+
+    borderColor:
+      'rgba(45,212,191,0.45)',
+
     backgroundColor: '#000',
   },
 
@@ -4665,20 +5623,27 @@ const styles = StyleSheet.create({
   },
 
   sentenceCard: {
-    backgroundColor: 'rgba(30,15,50,0.55)',
+    backgroundColor:
+      'rgba(30,15,50,0.55)',
+
     padding: 18,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(254,240,138,0.22)',
+
+    borderColor:
+      'rgba(254,240,138,0.22)',
+
     overflow: 'hidden',
   },
 
-  // YOUTUBE VE DOĞAL SES ORTAK TURKUAZ ÇERÇEVE
-
   sentenceCardActive: {
-    backgroundColor: 'rgba(45,212,191,0.09)',
+    backgroundColor:
+      'rgba(45,212,191,0.09)',
+
     borderWidth: 1.5,
-    borderColor: 'rgba(45,212,191,0.55)',
+
+    borderColor:
+      'rgba(45,212,191,0.55)',
   },
 
   sentenceTopRow: {
@@ -4690,16 +5655,23 @@ const styles = StyleSheet.create({
   sentenceSpeakBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.08)',
+
+    backgroundColor:
+      'rgba(255,255,255,0.08)',
+
     padding: 7,
     borderRadius: 50,
     marginTop: 2,
   },
 
   sentenceSpeakBtnActive: {
-    backgroundColor: 'rgba(45,212,191,0.2)',
+    backgroundColor:
+      'rgba(45,212,191,0.2)',
+
     borderWidth: 1,
-    borderColor: 'rgba(45,212,191,0.5)',
+
+    borderColor:
+      'rgba(45,212,191,0.5)',
   },
 
   readerText: {
@@ -4713,8 +5685,6 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
 
-  // O ANDA SESLENDİRİLEN TEK KELİME
-
   spokenWord: {
     color: '#2DD4BF',
     fontWeight: 'bold',
@@ -4723,7 +5693,10 @@ const styles = StyleSheet.create({
   trSection: {
     marginTop: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(196,181,253,0.16)',
+
+    borderTopColor:
+      'rgba(196,181,253,0.16)',
+
     paddingTop: 8,
   },
 
@@ -4732,7 +5705,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     gap: 5,
-    backgroundColor: 'rgba(196,181,253,0.12)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.12)',
+
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 8,
@@ -4752,21 +5728,30 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 
-  // YENİ METİN MODALI
+
+  // MEVCUT YENİ METİN MODALI
 
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.65)',
+
+    backgroundColor:
+      'rgba(0,0,0,0.65)',
+
     justifyContent: 'flex-end',
     padding: 16,
   },
 
   lookupCard: {
-    backgroundColor: 'rgba(26,11,46,0.96)',
+    backgroundColor:
+      'rgba(26,11,46,0.96)',
+
     borderRadius: 28,
     padding: 22,
     borderWidth: 1.5,
-    borderColor: 'rgba(254,240,138,0.35)',
+
+    borderColor:
+      'rgba(254,240,138,0.35)',
+
     overflow: 'hidden',
   },
 
@@ -4791,7 +5776,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+
     backgroundColor: '#FEF08A',
+
     paddingVertical: 14,
     borderRadius: 14,
     marginTop: 14,
@@ -4804,20 +5791,27 @@ const styles = StyleSheet.create({
   },
 
   input: {
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor:
+      'rgba(0,0,0,0.35)',
+
     borderRadius: 14,
     padding: 14,
     color: '#FDF4FF',
     fontSize: 15,
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.35)',
+
+    borderColor:
+      'rgba(167,139,250,0.35)',
   },
 
   destinationInfo: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(254,240,138,0.08)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.08)',
+
     padding: 10,
     borderRadius: 10,
     marginBottom: 12,
@@ -4830,21 +5824,30 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
 
-  // KÜTÜPHANE MODALLARI
+
+  // YENİ KÜTÜPHANE MODALLARI
 
   libraryModalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.65)',
+
+    backgroundColor:
+      'rgba(0,0,0,0.65)',
+
     justifyContent: 'flex-end',
     padding: 16,
   },
 
   libraryModalCard: {
-    backgroundColor: 'rgba(26,11,46,0.97)',
+    backgroundColor:
+      'rgba(26,11,46,0.97)',
+
     borderRadius: 26,
     padding: 20,
     borderWidth: 1.5,
-    borderColor: 'rgba(254,240,138,0.32)',
+
+    borderColor:
+      'rgba(254,240,138,0.32)',
+
     maxHeight: '85%',
     overflow: 'hidden',
   },
@@ -4854,7 +5857,10 @@ const styles = StyleSheet.create({
     width: 34,
     height: 4,
     borderRadius: 3,
-    backgroundColor: 'rgba(196,181,253,0.35)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.35)',
+
     marginBottom: 17,
   },
 
@@ -4869,7 +5875,10 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: 'rgba(196,181,253,0.1)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.1)',
+
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -4878,7 +5887,10 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 19,
-    backgroundColor: 'rgba(254,240,138,0.1)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.1)',
+
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
@@ -4912,9 +5924,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 48,
-    backgroundColor: 'rgba(196,181,253,0.09)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.09)',
+
     borderWidth: 1,
-    borderColor: 'rgba(196,181,253,0.23)',
+
+    borderColor:
+      'rgba(196,181,253,0.23)',
+
     borderRadius: 13,
   },
 
@@ -4931,7 +5949,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
+
     backgroundColor: '#FEF08A',
+
     borderRadius: 13,
   },
 
@@ -4939,13 +5959,17 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 
+
   // ÜÇ NOKTA MENÜSÜ
 
   menuTargetCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: 'rgba(254,240,138,0.07)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.07)',
+
     borderRadius: 13,
     padding: 14,
     marginBottom: 13,
@@ -4963,9 +5987,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: 'rgba(196,181,253,0.06)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.06)',
+
     borderWidth: 1,
-    borderColor: 'rgba(196,181,253,0.1)',
+
+    borderColor:
+      'rgba(196,181,253,0.1)',
+
     padding: 11,
     borderRadius: 14,
     marginBottom: 9,
@@ -4976,7 +6006,10 @@ const styles = StyleSheet.create({
     width: 39,
     height: 39,
     borderRadius: 11,
-    backgroundColor: 'rgba(254,240,138,0.1)',
+
+    backgroundColor:
+      'rgba(254,240,138,0.1)',
+
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4999,15 +6032,21 @@ const styles = StyleSheet.create({
   },
 
   dangerMenuRow: {
-    backgroundColor: 'rgba(244,63,94,0.06)',
-    borderColor: 'rgba(244,63,94,0.14)',
+    backgroundColor:
+      'rgba(244,63,94,0.06)',
+
+    borderColor:
+      'rgba(244,63,94,0.14)',
   },
 
   dangerMenuIcon: {
     width: 39,
     height: 39,
     borderRadius: 11,
-    backgroundColor: 'rgba(244,63,94,0.12)',
+
+    backgroundColor:
+      'rgba(244,63,94,0.12)',
+
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -5017,6 +6056,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+
 
   // KLASÖR SEÇİMİ
 
@@ -5031,14 +6071,22 @@ const styles = StyleSheet.create({
     padding: 13,
     marginBottom: 8,
     borderRadius: 13,
-    backgroundColor: 'rgba(196,181,253,0.06)',
+
+    backgroundColor:
+      'rgba(196,181,253,0.06)',
+
     borderWidth: 1,
-    borderColor: 'rgba(196,181,253,0.12)',
+
+    borderColor:
+      'rgba(196,181,253,0.12)',
   },
 
   folderChoiceActive: {
-    backgroundColor: 'rgba(254,240,138,0.1)',
-    borderColor: 'rgba(254,240,138,0.4)',
+    backgroundColor:
+      'rgba(254,240,138,0.1)',
+
+    borderColor:
+      'rgba(254,240,138,0.4)',
   },
 
   noFoldersHint: {
