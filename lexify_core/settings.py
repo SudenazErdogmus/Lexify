@@ -10,18 +10,45 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import os
+
 from pathlib import Path
 from datetime import timedelta
+from django.core.management.utils import get_random_secret_key
+
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+# ==================================================
+# GUVENLI DJANGO SECRET KEY
+# ==================================================
+
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
+
+if not SECRET_KEY:
+
+    secret_file = BASE_DIR / ".django_secret_key"
+
+    if secret_file.exists():
+
+        SECRET_KEY = secret_file.read_text(
+            encoding="utf-8"
+        ).strip()
+
+    if not SECRET_KEY:
+
+        SECRET_KEY = get_random_secret_key()
+
+        secret_file.write_text(
+            SECRET_KEY,
+            encoding="utf-8",
+        )
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-@2v+vz(zeah)t9ub#ei+x$e5ta&8g6a8e4ff!=-61(w(*c6)xk'
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -125,12 +152,18 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 AUTH_USER_MODEL = 'api.User'
+
+
+# ==================================================
+# REST FRAMEWORK
+# ==================================================
 
 REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
@@ -139,10 +172,21 @@ REST_FRAMEWORK = {
     ),
 }
 
+
+# ==================================================
+# JWT OTURUM GUVENLIGI
+# ==================================================
+
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
+    'CHECK_REVOKE_TOKEN': True,
 }
+
+
+# ==================================================
+# API DOCUMENTATION
+# ==================================================
 
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Lexify API',

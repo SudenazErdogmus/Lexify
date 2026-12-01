@@ -9,40 +9,274 @@ import {
   ImageBackground,
   Platform,
   TextInput,
-  Alert,
   Modal,
   ActivityIndicator,
   KeyboardAvoidingView,
 } from 'react-native';
+
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAccountStorage } from '../utils/accountStorage';
 import { useFocusEffect } from '@react-navigation/native';
 import { WebView } from 'react-native-webview';
 
+import LexifyAlertModal, {
+  LexifyAlertVariant,
+} from '../components/LexifyAlertModal';
+
 const API_URL = 'http://192.168.1.107:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
+
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+
 const YOUTUBE_LOGIN_URL =
   'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F';
 
-export default function ProfileScreen({ onLogout }: any) {
-  const [username, setUsername] = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [email, setEmail] = useState('');
+type IconName = keyof typeof Ionicons.glyphMap;
 
-  // Ayrı Tam Sayfa Profil & Şifre Düzenleme Ekranı
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [editFirstName, setEditFirstName] = useState('');
-  const [editLastName, setEditLastName] = useState('');
-  const [editUsername, setEditUsername] = useState('');
-  const [editEmail, setEditEmail] = useState('');
+type AccountData = {
+  first_name: string;
+  last_name: string;
+  username: string;
+  email: string;
+};
+
+type AlertData = {
+  title: string;
+  message: string;
+  variant?: LexifyAlertVariant;
+  icon?: IconName;
+  confirmText?: string;
+  cancelText?: string;
+  destructive?: boolean;
+  onConfirm?: () => void | Promise<void>;
+};
+
+const EMPTY_ACCOUNT: AccountData = {
+  first_name: '',
+  last_name: '',
+  username: '',
+  email: '',
+};
+
+const C = {
+  white: '#FDF4FF',
+  yellow: '#FEF08A',
+  lavender: '#C4B5FD',
+  muted: '#94A3B8',
+  purple: '#A78BFA',
+  green: '#86EFAC',
+  red: '#FDA4AF',
+  dark: '#1E1B4B',
+};
+
+
+// ======================================================
+// ORTAK BILESENLER
+// ======================================================
+
+function InfoRow({
+  icon,
+  label,
+  value,
+}: {
+  icon: IconName;
+  label: string;
+  value: string;
+}) {
+  return (
+    <View style={styles.infoRow}>
+      <View style={styles.infoIcon}>
+        <Ionicons name={icon} size={21} color={C.purple} />
+      </View>
+
+      <View style={{ flex: 1 }}>
+        <Text style={styles.infoLabel}>{label}</Text>
+        <Text style={styles.infoValue}>
+          {value || 'Henüz eklenmedi'}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+
+function FormField({
+  icon,
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  email = false,
+  password = false,
+  noCapital = false,
+  editable = true,
+}: {
+  icon: IconName;
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder?: string;
+  email?: boolean;
+  password?: boolean;
+  noCapital?: boolean;
+  editable?: boolean;
+}) {
+
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <View style={styles.fieldGroup}>
+
+      <Text style={styles.fieldLabel}>{label}</Text>
+
+      <View style={styles.inputWrap}>
+
+        <Ionicons name={icon} size={19} color={C.lavender} />
+
+        <TextInput
+          style={styles.input}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={C.muted}
+          keyboardType={email ? 'email-address' : 'default'}
+          autoCapitalize={
+            email || password || noCapital ? 'none' : 'words'
+          }
+          autoCorrect={false}
+          secureTextEntry={password && !visible}
+          editable={editable}
+        />
+
+        {password && (
+          <TouchableOpacity
+            onPress={() => setVisible(prev => !prev)}
+            style={styles.eyeButton}
+          >
+            <Ionicons
+              name={visible ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color={C.lavender}
+            />
+          </TouchableOpacity>
+        )}
+
+      </View>
+
+    </View>
+  );
+}
+
+
+function PrimaryButton({
+  title,
+  onPress,
+  loading = false,
+  disabled = false,
+  icon,
+}: {
+  title: string;
+  onPress: () => void;
+  loading?: boolean;
+  disabled?: boolean;
+  icon?: IconName;
+}) {
+
+  return (
+    <TouchableOpacity
+      style={[
+        styles.primaryButton,
+        (loading || disabled) && { opacity: 0.5 },
+      ]}
+      onPress={onPress}
+      disabled={loading || disabled}
+      activeOpacity={0.85}
+    >
+      {loading ? (
+        <ActivityIndicator color={C.dark} />
+      ) : (
+        <>
+          {!!icon && (
+            <Ionicons name={icon} size={20} color={C.dark} />
+          )}
+          <Text style={styles.primaryButtonText}>{title}</Text>
+        </>
+      )}
+    </TouchableOpacity>
+  );
+}
+
+
+async function profileRequest(
+  AsyncStorage: ReturnType<typeof createAccountStorage>,
+  endpoint: string,
+  method = 'GET',
+  body?: Record<string, string>
+) {
+
+  const token = await AsyncStorage.getItem('userToken');
+
+  if (!token) {
+    throw new Error(
+      'Oturum bulunamadı. Lütfen yeniden giriş yap.'
+    );
+  }
+
+  const response = await fetch(`${API_URL}${endpoint}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+
+    const message =
+      data.hata ||
+      data.detail ||
+      Object.values(data)
+        .map(value => String(value))
+        .join('\n');
+
+    throw new Error(message || 'İşlem tamamlanamadı.');
+  }
+
+  return data;
+}
+
+
+// ======================================================
+// PROFILE SCREEN
+// ======================================================
+
+export default function ProfileScreen({ onLogout }: any) {
+  const AsyncStorage = React.useMemo(() => createAccountStorage(), []);
+
+
+  const [account, setAccount] =
+    useState<AccountData>(EMPTY_ACCOUNT);
+
+  const [draft, setDraft] =
+    useState<AccountData>(EMPTY_ACCOUNT);
+
+  const [showAccount, setShowAccount] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [showSecurity, setShowSecurity] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  const [alert, setAlert] = useState<AlertData | null>(null);
 
   const [level, setLevel] = useState('B1');
   const [totalWords, setTotalWords] = useState(0);
@@ -50,14 +284,82 @@ export default function ProfileScreen({ onLogout }: any) {
 
   const [isPro, setIsPro] = useState(false);
   const [showProModal, setShowProModal] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<'monthly' | 'yearly'>('yearly');
 
-  // YouTube Premium bağlantısı
+  const [selectedPlan, setSelectedPlan] =
+    useState<'monthly' | 'yearly'>('yearly');
+
   const [ytConnected, setYtConnected] = useState(false);
   const [showYoutubeModal, setShowYoutubeModal] = useState(false);
 
+  const [notionConnected, setNotionConnected] =
+    useState<boolean | null>(null);
+
+
+  // ====================================================
+  // MEVCUT UYARI BILESENI
+  // ====================================================
+
+  const showAlert = (
+    title: string,
+    message: string,
+    variant: LexifyAlertVariant = 'warning'
+  ) => {
+    setAlert({ title, message, variant });
+  };
+
+  const confirmAlert = () => {
+
+    const action = alert?.onConfirm;
+
+    setAlert(null);
+
+    if (action) {
+      void Promise.resolve()
+        .then(action)
+        .catch(() => {
+          showAlert(
+            'İşlem Başarısız',
+            'Lütfen tekrar dene.',
+            'danger'
+          );
+        });
+    }
+  };
+
+  const renderAlert = (insideAccount: boolean) => (
+    <LexifyAlertModal
+      visible={!!alert && showAccount === insideAccount}
+      title={alert?.title || ''}
+      message={alert?.message || ''}
+      variant={alert?.variant || 'info'}
+      icon={alert?.icon}
+      confirmText={alert?.confirmText || 'Tamam'}
+      cancelText={alert?.cancelText}
+      confirmDestructive={alert?.destructive || false}
+      onConfirm={confirmAlert}
+      onCancel={() => setAlert(null)}
+    />
+  );
+
+
+  // ====================================================
+  // PROFIL VERILERI
+  // ====================================================
+
+  const cacheAccount = async (value: AccountData) => {
+
+    await AsyncStorage.multiSet([
+      ['username', value.username],
+      ['userEmail', value.email],
+      ['userFirstName', value.first_name],
+      ['userLastName', value.last_name],
+    ]);
+  };
+
   const loadProfileData = async () => {
+
     try {
+
       const [
         savedLevel,
         savedEmail,
@@ -78,604 +380,1239 @@ export default function ProfileScreen({ onLogout }: any) {
         AsyncStorage.getItem('userToken'),
       ]);
 
+      setAccount({
+        username: savedUser || '',
+        email: savedEmail || '',
+        first_name: savedFirst || '',
+        last_name: savedLast || '',
+      });
+
       if (savedLevel) setLevel(savedLevel);
-      if (savedEmail) setEmail(savedEmail);
-      if (savedUser) setUsername(savedUser);
-      if (savedFirst) setFirstName(savedFirst);
-      if (savedLast) setLastName(savedLast);
-      if (savedPro === 'true') setIsPro(true);
-      if (savedYt === 'true') setYtConnected(true);
 
-      if (token) {
-        const [meRes, wordsRes] = await Promise.all([
-          fetch(`${API_URL}/api/me/`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          fetch(`${API_URL}/api/contextual-words/`, {
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-        ]);
+      setIsPro(savedPro === 'true');
+      setYtConnected(savedYt === 'true');
 
-        if (meRes.ok) {
-          const me = await meRes.json();
-          setUsername(me.username || '');
-          setEmail(me.email || '');
-          setFirstName(me.first_name || '');
-          setLastName(me.last_name || '');
-          if (me.current_level) {
-            setLevel(me.current_level);
-            await AsyncStorage.setItem('userLevel', me.current_level);
-          }
-          await AsyncStorage.setItem('username', me.username || '');
-          await AsyncStorage.setItem('userEmail', me.email || '');
-          await AsyncStorage.setItem('userFirstName', me.first_name || '');
-          await AsyncStorage.setItem('userLastName', me.last_name || '');
-        }
+      if (!token) return;
 
-        if (wordsRes.ok) {
-          const data = await wordsRes.json();
-          setTotalWords(data.length);
-          setMasteredWords(
-            data.filter((w: any) => w.status === 'known' || w.status === 'mastered').length
+      const [meRes, wordsRes] = await Promise.all([
+
+        fetch(`${API_URL}/api/me/`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }),
+
+        fetch(`${API_URL}/api/contextual-words/`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }),
+
+      ]);
+
+      if (meRes.ok) {
+
+        const me = await meRes.json();
+
+        const updated: AccountData = {
+          username: me.username || '',
+          email: me.email || '',
+          first_name: me.first_name || '',
+          last_name: me.last_name || '',
+        };
+
+        setAccount(updated);
+        await cacheAccount(updated);
+
+        if (me.current_level) {
+          setLevel(me.current_level);
+          await AsyncStorage.setItem(
+            'userLevel',
+            me.current_level
           );
         }
+
+        if (typeof me.notion_connected === 'boolean') {
+          setNotionConnected(me.notion_connected);
+        } else if (
+          typeof me.notion_database_id === 'string' &&
+          typeof me.notion_api_key === 'string'
+        ) {
+          setNotionConnected(
+            Boolean(me.notion_database_id && me.notion_api_key)
+          );
+        } else {
+          setNotionConnected(null);
+        }
       }
+
+      if (wordsRes.ok) {
+
+        const data = await wordsRes.json();
+
+        const words = Array.isArray(data)
+          ? data
+          : data.results || [];
+
+        setTotalWords(
+          Array.isArray(data)
+            ? words.length
+            : data.count || words.length
+        );
+
+        setMasteredWords(
+          words.filter(
+            (word: any) =>
+              word.status === 'known' ||
+              word.status === 'mastered'
+          ).length
+        );
+      }
+
     } catch {
-      // Sunucu kapalıysa yerel değerlerle devam et
+      // Sunucuya ulasilamazsa yerel profil korunur.
     }
   };
 
   useFocusEffect(
     useCallback(() => {
-      loadProfileData();
+      void loadProfileData();
     }, [])
   );
 
-  const openProfileEditor = () => {
-    setEditFirstName(firstName);
-    setEditLastName(lastName);
-    setEditUsername(username);
-    setEditEmail(email);
+
+  // ====================================================
+  // HESABIM EKRANI
+  // ====================================================
+
+  const resetPasswords = () => {
+    setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
-    setShowNewPassword(false);
-    setShowEditModal(true);
   };
 
-  const handleSaveProfile = async () => {
-    const cleanFirst = editFirstName.trim();
-    const cleanLast = editLastName.trim();
-    const cleanUser = editUsername.trim();
-    const cleanMail = editEmail.trim().toLowerCase();
-    const cleanPass = newPassword.trim();
-    const cleanConfirm = confirmPassword.trim();
+  const openAccount = () => {
+    setDraft({ ...account });
+    setEditing(false);
+    setShowSecurity(false);
+    resetPasswords();
+    setShowAccount(true);
+  };
 
-    if (!cleanFirst) {
-      Alert.alert('Zorunlu Alan', 'Lütfen isim alanını doldur.');
+  const discardAndClose = () => {
+    setDraft({ ...account });
+    setEditing(false);
+    setShowSecurity(false);
+    resetPasswords();
+    setShowAccount(false);
+  };
+
+  const closeAccount = () => {
+
+    if (saving || changingPassword) return;
+
+    const changed =
+      (editing &&
+        JSON.stringify(draft) !== JSON.stringify(account)) ||
+      Boolean(currentPassword || newPassword || confirmPassword);
+
+    if (changed) {
+      setAlert({
+        title: 'Kaydedilmemiş Değişiklikler',
+        message: 'Değişikliklerden vazgeçmek istediğine emin misin?',
+        variant: 'warning',
+        cancelText: 'Devam Et',
+        confirmText: 'Vazgeç',
+        onConfirm: discardAndClose,
+      });
       return;
     }
-    if (!cleanLast) {
-      Alert.alert('Zorunlu Alan', 'Lütfen soyisim alanını doldur.');
+
+    discardAndClose();
+  };
+
+  const updateDraft = (
+    field: keyof AccountData,
+    value: string
+  ) => {
+    setDraft(prev => ({
+      ...prev,
+      [field]: value,
+    }));
+  };
+
+  const toggleEditing = () => {
+
+    if (saving) return;
+
+    if (!editing) {
+      setDraft({ ...account });
+      setEditing(true);
       return;
     }
-    if (!cleanUser) {
-      Alert.alert('Zorunlu Alan', 'Lütfen kullanıcı adı alanını doldur.');
+
+    if (JSON.stringify(draft) !== JSON.stringify(account)) {
+
+      setAlert({
+        title: 'Değişikliklerden Vazgeç',
+        message: 'Kaydedilmeyen değişiklikler kaldırılacak.',
+        variant: 'warning',
+        cancelText: 'Devam Et',
+        confirmText: 'Vazgeç',
+        onConfirm: () => {
+          setDraft({ ...account });
+          setEditing(false);
+        },
+      });
+
       return;
     }
-    if (!cleanMail || !cleanMail.includes('@')) {
-      Alert.alert('Zorunlu Alan', 'Lütfen geçerli bir e-posta (Gmail) adresi gir.');
-      return;
-    }
-    if (cleanPass || cleanConfirm) {
-      if (cleanPass.length < 6) {
-        Alert.alert('Geçersiz Şifre', 'Yeni şifre en az 6 karakter olmalıdır.');
-        return;
-      }
-      if (cleanPass !== cleanConfirm) {
-        Alert.alert('Şifre Uyuşmuyor', 'Girdiğin yeni şifreler birbiriyle eşleşmiyor.');
-        return;
-      }
-    }
 
-    setIsSavingProfile(true);
-    try {
-      const token = await AsyncStorage.getItem('userToken');
-      if (token) {
-        const payload: Record<string, string> = {
-          first_name: cleanFirst,
-          last_name: cleanLast,
-          username: cleanUser,
-          email: cleanMail,
-        };
-        if (cleanPass) {
-          payload.new_password = cleanPass;
-        }
+    setEditing(false);
+  };
 
-        const res = await fetch(`${API_URL}/api/me/`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          Alert.alert('Güncellenemedi', data.hata || 'Bilgiler kaydedilirken bir hata oluştu.');
-          return;
-        }
-        setFirstName(data.first_name || cleanFirst);
-        setLastName(data.last_name || cleanLast);
-        setUsername(data.username || cleanUser);
-        setEmail(data.email || cleanMail);
-      } else {
-        setFirstName(cleanFirst);
-        setLastName(cleanLast);
-        setUsername(cleanUser);
-        setEmail(cleanMail);
-      }
 
-      await AsyncStorage.setItem('userFirstName', cleanFirst);
-      await AsyncStorage.setItem('userLastName', cleanLast);
-      await AsyncStorage.setItem('username', cleanUser);
-      await AsyncStorage.setItem('userEmail', cleanMail);
+  // ====================================================
+  // KISISEL BILGILERI KAYDET
+  // ====================================================
 
-      setShowEditModal(false);
-      Alert.alert(
-        'Kaydedildi',
-        cleanPass
-          ? 'Profil bilgilerin ve yeni şifren güncellendi.'
-          : 'Profil bilgilerin başarıyla güncellendi.'
+  const saveProfile = async () => {
+
+    if (saving || changingPassword) return;
+
+    const clean = {
+      first_name: draft.first_name.trim(),
+      last_name: draft.last_name.trim(),
+      username: draft.username.trim(),
+      email: draft.email.trim().toLowerCase(),
+    };
+
+    if (
+      !clean.first_name ||
+      !clean.last_name ||
+      !clean.username
+    ) {
+      showAlert(
+        'Eksik Bilgi',
+        'Ad, soyad ve kullanıcı adı alanlarını doldur.'
       );
-    } catch {
-      Alert.alert('Bağlantı Hatası', 'Sunucuya ulaşılamadı.');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean.email)) {
+      showAlert(
+        'Geçersiz E-posta',
+        'Geçerli bir e-posta adresi gir.'
+      );
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+
+      const data = await profileRequest(
+        AsyncStorage,
+        '/api/me/',
+        'PATCH',
+        clean
+      );
+
+      const updated: AccountData = {
+        first_name: data.first_name ?? clean.first_name,
+        last_name: data.last_name ?? clean.last_name,
+        username: data.username ?? clean.username,
+        email: data.email ?? clean.email,
+      };
+
+      setAccount(updated);
+      setDraft(updated);
+      setEditing(false);
+
+      await cacheAccount(updated);
+
+      showAlert(
+        'Bilgilerin Güncellendi!',
+        'Kişisel bilgilerin başarıyla kaydedildi.',
+        'success'
+      );
+
+    } catch (e) {
+      showAlert(
+        'Güncellenemedi',
+        e instanceof Error
+          ? e.message
+          : 'Bilgiler kaydedilemedi.',
+        'danger'
+      );
     } finally {
-      setIsSavingProfile(false);
+      setSaving(false);
     }
   };
+
+
+  // ====================================================
+  // SIFRE GUNCELLEME
+  // ====================================================
+
+  const savePassword = async () => {
+
+    if (changingPassword || saving) return;
+
+    if (!currentPassword) {
+      showAlert(
+        'Mevcut Şifren Gerekli',
+        'Güvenliğin için önce mevcut şifreni gir.'
+      );
+      return;
+    }
+
+    if (newPassword.length < 8) {
+      showAlert(
+        'Zayıf Şifre',
+        'Yeni şifren en az 8 karakter olmalıdır.'
+      );
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      showAlert(
+        'Şifreler Uyuşmuyor',
+        'Yeni şifre ve tekrar alanı aynı olmalıdır.'
+      );
+      return;
+    }
+
+    if (currentPassword === newPassword) {
+      showAlert(
+        'Farklı Bir Şifre Seç',
+        'Yeni şifren mevcut şifrenden farklı olmalıdır.'
+      );
+      return;
+    }
+
+    setChangingPassword(true);
+
+    try {
+
+      const result = await profileRequest(
+        AsyncStorage,
+        '/api/account/change-password/',
+        'POST',
+        {
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: confirmPassword,
+        }
+      );
+
+      if (result.success !== true) {
+        throw new Error('Şifre güncellemesi doğrulanamadı.');
+      }
+
+      if (result.access && result.refresh) {
+        await AsyncStorage.multiSet([
+          ['userToken', result.access],
+          ['refreshToken', result.refresh],
+        ]);
+      }
+
+      resetPasswords();
+      setShowSecurity(false);
+
+      showAlert(
+        'Şifren Güncellendi!',
+        'Yeni şifren başarıyla kaydedildi.',
+        'success'
+      );
+
+    } catch (e) {
+
+      showAlert(
+        'Şifre Güncellenemedi',
+        e instanceof Error
+          ? e.message
+          : 'Şifre değiştirme işlemi tamamlanamadı.',
+        'danger'
+      );
+
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+
+  // ====================================================
+  // SEVIYE GUNCELLEME
+  // ====================================================
 
   const handleSelectLevel = (lvl: string) => {
+
     if (lvl === level) return;
 
-    Alert.alert(
-      'Seviye Değişikliği',
-      `İngilizce seviyeni ${lvl} olarak güncellemek istediğine emin misin? Analiz sonuçları bu seviyeye göre belirlenecek.`,
-      [
-        { text: 'İptal', style: 'cancel' },
-        {
-          text: 'Evet, Güncelle',
-          onPress: async () => {
-            setLevel(lvl);
-            await AsyncStorage.setItem('userLevel', lvl);
-            try {
-              const token = await AsyncStorage.getItem('userToken');
-              if (token) {
-                await fetch(`${API_URL}/api/me/`, {
-                  method: 'PATCH',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${token}`,
-                  },
-                  body: JSON.stringify({ current_level: lvl }),
-                });
-              }
-            } catch {
-              // Sessiz geç
-            }
-          },
-        },
-      ]
-    );
+    setAlert({
+      title: 'Seviye Değişikliği',
+      message:
+        `İngilizce seviyeni ${lvl} olarak güncellemek ister misin? Analiz sonuçları yeni seviyene göre belirlenecek.`,
+      variant: 'warning',
+      icon: 'school-outline',
+      cancelText: 'Vazgeç',
+      confirmText: 'Güncelle',
+
+      onConfirm: async () => {
+        try {
+
+          await profileRequest(
+        AsyncStorage,
+            '/api/me/',
+            'PATCH',
+            { current_level: lvl }
+          );
+
+          setLevel(lvl);
+          await AsyncStorage.setItem('userLevel', lvl);
+
+          showAlert(
+            'Seviyen Güncellendi',
+            `İngilizce seviyen ${lvl} olarak kaydedildi.`,
+            'success'
+          );
+
+        } catch {
+          showAlert(
+            'Güncellenemedi',
+            'Sunucu bağlantısını kontrol edip tekrar dene.',
+            'danger'
+          );
+        }
+      },
+    });
   };
 
+
+  // ====================================================
+  // PRO VE YOUTUBE
+  // ====================================================
+
   const handleActivatePro = async () => {
-    setIsPro(true);
-    await AsyncStorage.setItem('isPro', 'true');
-    setShowProModal(false);
-    Alert.alert('Hoş Geldin!', 'Lexify Pro aboneliğin aktif edildi.');
+
+    try {
+
+      await AsyncStorage.setItem('isPro', 'true');
+
+      setIsPro(true);
+      setShowProModal(false);
+
+      showAlert(
+        'Lexify Pro',
+        'Demo Pro özellikleri bu cihazda etkinleştirildi.',
+        'success'
+      );
+
+    } catch {
+      showAlert(
+        'İşlem Başarısız',
+        'Pro durumu kaydedilemedi.',
+        'danger'
+      );
+    }
   };
 
   const handleConfirmYoutubeConnected = async () => {
-    setYtConnected(true);
-    await AsyncStorage.setItem('ytPremiumConnected', 'true');
-    setShowYoutubeModal(false);
-    Alert.alert(
-      'Bağlandı',
-      'YouTube oturumun kaydedildi. Premium hesabın varsa videolar artık reklamsız oynatılacak.'
-    );
+
+    try {
+
+      await AsyncStorage.setItem(
+        'ytPremiumConnected',
+        'true'
+      );
+
+      setYtConnected(true);
+      setShowYoutubeModal(false);
+
+      showAlert(
+        'Oturum Kaydedildi',
+        'YouTube bağlantı tercihin kaydedildi. Premium durumu otomatik doğrulanmaz.',
+        'success'
+      );
+
+    } catch {
+      showAlert(
+        'İşlem Başarısız',
+        'YouTube bağlantısı kaydedilemedi.',
+        'danger'
+      );
+    }
   };
 
   const confirmLogout = () => {
-    Alert.alert('Çıkış Yap', 'Hesabından çıkış yapmak istediğine emin misin?', [
-      { text: 'İptal', style: 'cancel' },
-      { text: 'Çıkış Yap', style: 'destructive', onPress: onLogout },
-    ]);
+
+    setAlert({
+      title: 'Çıkış Yap',
+      message:
+        'Hesabından çıkış yapmak istediğine emin misin? Kayıtların bu cihazda hesabına özel olarak korunur.',
+      variant: 'danger',
+      icon: 'log-out-outline',
+      confirmText: 'Çıkış Yap',
+      cancelText: 'Vazgeç',
+      destructive: true,
+      onConfirm: async () => {
+        await onLogout?.();
+      },
+    });
   };
 
-  const fullName = `${firstName} ${lastName}`.trim();
-  const displayPrimaryName = fullName || username || 'Kullanıcı';
-  const avatarInitial = displayPrimaryName.charAt(0).toUpperCase();
+  const fullName =
+    `${account.first_name} ${account.last_name}`.trim();
 
-  const liveEditPreviewName =
-    `${editFirstName} ${editLastName}`.trim() || editUsername.trim() || displayPrimaryName;
-  const liveEditInitial = liveEditPreviewName.charAt(0).toUpperCase();
+  const displayName =
+    fullName || account.username || 'Kullanıcı';
+
+  const avatarInitial =
+    displayName.charAt(0).toUpperCase();
+
+
+  // ====================================================
+  // PROFIL ANA EKRANI
+  // ====================================================
 
   return (
-    <ImageBackground source={bgSource} style={styles.backgroundImage}>
+    <ImageBackground source={bgSource} style={styles.background}>
       <LinearGradient
-        colors={['rgba(26, 11, 46, 0.6)', 'rgba(26, 11, 46, 0.9)', 'rgba(26, 11, 46, 1)']}
-        style={styles.overlay}
+        colors={[
+          'rgba(26,11,46,0.6)',
+          'rgba(26,11,46,0.9)',
+          'rgba(26,11,46,1)',
+        ]}
+        style={styles.root}
       >
         <SafeAreaView style={styles.container}>
+
           <View style={styles.header}>
             <Text style={styles.title}>Profil</Text>
           </View>
 
-          <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-            {/* ÜST PROFİL KARTI — DOKUNUNCA HESAP & ŞİFRE DÜZENLEME EKRANINI AÇAR */}
-            <TouchableOpacity activeOpacity={0.85} onPress={openProfileEditor}>
-              <BlurView intensity={45} tint="dark" style={styles.profileCard}>
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            showsVerticalScrollIndicator={false}
+          >
+
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={openAccount}
+            >
+              <BlurView
+                intensity={45}
+                tint="dark"
+                style={styles.profileCard}
+              >
+
                 <View style={styles.avatarCircle}>
-                  <Text style={styles.avatarLetter}>{avatarInitial}</Text>
-                  <View style={styles.avatarEditDot}>
-                    <Ionicons name="pencil" size={11} color="#1E1B4B" />
-                  </View>
+                  <Text style={styles.avatarLetter}>
+                    {avatarInitial}
+                  </Text>
                 </View>
 
                 <View style={styles.profileInfo}>
+
                   <View style={styles.nameRow}>
+
                     <Text style={styles.username} numberOfLines={1}>
-                      {displayPrimaryName}
+                      {displayName}
                     </Text>
-                    <View style={[styles.planBadge, isPro && styles.planBadgePro]}>
-                      <Text style={[styles.planBadgeText, isPro && styles.planBadgeTextPro]}>
+
+                    <View style={[
+                      styles.planBadge,
+                      isPro && styles.planBadgePro,
+                    ]}>
+                      <Text style={[
+                        styles.planBadgeText,
+                        isPro && { color: C.dark },
+                      ]}>
                         {isPro ? 'PRO' : 'ÜCRETSİZ'}
                       </Text>
                     </View>
+
                   </View>
-                  {username ? <Text style={styles.nicknameText}>@{username}</Text> : null}
-                  <Text style={styles.emailText}>{email || 'E-posta eklenmedi'}</Text>
+
+                  {!!account.username && (
+                    <Text style={styles.nickname}>
+                      @{account.username}
+                    </Text>
+                  )}
+
+                  <Text style={styles.smallMuted}>
+                    Hesap ve kişisel bilgiler
+                  </Text>
+
                 </View>
 
-                <Ionicons name="chevron-forward" size={20} color="#FEF08A" />
+                <Ionicons
+                  name="chevron-forward"
+                  size={21}
+                  color={C.yellow}
+                />
+
               </BlurView>
             </TouchableOpacity>
 
-            {/* CANLI İSTATİSTİKLER */}
+
+            {/* ISTATISTIKLER */}
+
             <View style={styles.statsRow}>
-              <BlurView intensity={35} tint="dark" style={styles.statBox}>
-                <Ionicons name="book-outline" size={22} color="#FEF08A" />
-                <Text style={styles.statValue}>{totalWords}</Text>
-                <Text style={styles.statLabel}>Kayıtlı Kelime</Text>
-              </BlurView>
 
-              <BlurView intensity={35} tint="dark" style={styles.statBox}>
-                <Ionicons name="checkmark-done-circle-outline" size={22} color="#86EFAC" />
-                <Text style={styles.statValue}>{masteredWords}</Text>
-                <Text style={styles.statLabel}>Öğrenilen</Text>
-              </BlurView>
+              {[
+                {
+                  icon: 'book-outline' as IconName,
+                  value: totalWords,
+                  label: 'Kayıtlı Kelime',
+                  color: C.yellow,
+                },
+                {
+                  icon: 'checkmark-done-circle-outline' as IconName,
+                  value: masteredWords,
+                  label: 'Öğrenilen',
+                  color: C.green,
+                },
+                {
+                  icon: 'school-outline' as IconName,
+                  value: level,
+                  label: 'Seviye',
+                  color: C.lavender,
+                },
+              ].map(item => (
 
-              <BlurView intensity={35} tint="dark" style={styles.statBox}>
-                <Ionicons name="school-outline" size={22} color="#C4B5FD" />
-                <Text style={styles.statValue}>{level}</Text>
-                <Text style={styles.statLabel}>Seviye</Text>
-              </BlurView>
+                <BlurView
+                  key={item.label}
+                  intensity={35}
+                  tint="dark"
+                  style={styles.statBox}
+                >
+                  <Ionicons
+                    name={item.icon}
+                    size={22}
+                    color={item.color}
+                  />
+
+                  <Text style={styles.statValue}>
+                    {item.value}
+                  </Text>
+
+                  <Text
+                    style={styles.statLabel}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {item.label}
+                  </Text>
+                </BlurView>
+
+              ))}
+
             </View>
 
-            {/* ABONELİK (LEXIFY PRO) KARTI */}
+
+            {/* PRO KARTI */}
+
             <TouchableOpacity
               activeOpacity={0.88}
               onPress={() => !isPro && setShowProModal(true)}
             >
+
               <LinearGradient
                 colors={
                   isPro
-                    ? ['rgba(134, 239, 172, 0.22)', 'rgba(30, 15, 50, 0.6)']
-                    : ['rgba(254, 240, 138, 0.25)', 'rgba(167, 139, 250, 0.18)']
+                    ? [
+                        'rgba(134,239,172,0.22)',
+                        'rgba(30,15,50,0.6)',
+                      ]
+                    : [
+                        'rgba(254,240,138,0.25)',
+                        'rgba(167,139,250,0.18)',
+                      ]
                 }
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.proBanner}
               >
-                <View style={styles.proIconWrap}>
+
+                <View style={styles.proIcon}>
                   <Ionicons
                     name={isPro ? 'shield-checkmark' : 'sparkles'}
                     size={24}
-                    color="#FEF08A"
+                    color={C.yellow}
                   />
                 </View>
+
                 <View style={{ flex: 1 }}>
+
                   <Text style={styles.proTitle}>
-                    {isPro ? 'Lexify Pro Aktif' : "Lexify Pro'ya Yükselt"}
+                    {isPro
+                      ? 'Lexify Pro Aktif'
+                      : "Lexify Pro'ya Yükselt"}
                   </Text>
+
                   <Text style={styles.proSubtitle}>
                     {isPro
-                      ? 'Sınırsız AI analiz ve Notion senkronizasyonu açık.'
+                      ? 'Pro demo özellikleri açık.'
                       : 'Sınırsız PDF/YouTube analizi, reklamsız kartlar ve özel raporlar.'}
                   </Text>
+
                 </View>
-                {!isPro && <Ionicons name="chevron-forward" size={20} color="#FEF08A" />}
+
+                {!isPro && (
+                  <Ionicons
+                    name="chevron-forward"
+                    size={20}
+                    color={C.yellow}
+                  />
+                )}
+
               </LinearGradient>
+
             </TouchableOpacity>
 
-            {/* SEVİYE GÜNCELLEME */}
-            <BlurView intensity={35} tint="dark" style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>İngilizce Seviyem</Text>
+
+            {/* INGILIZCE SEVIYESI */}
+
+            <BlurView
+              intensity={35}
+              tint="dark"
+              style={styles.sectionCard}
+            >
+
+              <Text style={styles.sectionTitle}>
+                İngilizce Seviyem
+              </Text>
+
               <View style={styles.levelRow}>
-                {LEVELS.map((lvl) => {
+
+                {LEVELS.map(lvl => {
+
                   const active = level === lvl;
+
                   return (
                     <TouchableOpacity
                       key={lvl}
-                      style={[styles.levelChip, active && styles.levelChipActive]}
                       onPress={() => handleSelectLevel(lvl)}
                       activeOpacity={0.8}
+                      style={[
+                        styles.levelChip,
+                        active && styles.levelActive,
+                      ]}
                     >
-                      <Text style={[styles.levelChipText, active && styles.levelChipTextActive]}>
+                      <Text style={[
+                        styles.levelText,
+                        active && { color: C.dark },
+                      ]}>
                         {lvl}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
+
               </View>
+
             </BlurView>
 
-            {/* HESAP AYARLARI */}
-            <BlurView intensity={35} tint="dark" style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Hesap Ayarları</Text>
 
-              {/* Ayrı Tam Sayfa Profil & Şifre Düzenleme Ekranını Açar */}
-              <TouchableOpacity
-                style={styles.menuRow}
-                onPress={openProfileEditor}
-                activeOpacity={0.75}
-              >
-                <View style={styles.menuLeft}>
-                  <Ionicons name="person-circle-outline" size={20} color="#C4B5FD" />
-                  <View>
-                    <Text style={styles.menuText}>Profil Bilgilerini Düzenle</Text>
-                    <Text style={styles.menuSubText}>Ad, soyad, kullanıcı adı, e-posta ve şifre</Text>
-                  </View>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
-              </TouchableOpacity>
+            {/* YOUTUBE VE NOTION */}
 
-              <View style={styles.divider} />
+            <BlurView
+              intensity={35}
+              tint="dark"
+              style={styles.sectionCard}
+            >
 
-              {/* YouTube Premium Hesap Bağlantısı */}
               <TouchableOpacity
                 style={styles.menuRow}
                 onPress={() => setShowYoutubeModal(true)}
                 activeOpacity={0.75}
               >
-                <View style={styles.menuLeft}>
-                  <Ionicons name="logo-youtube" size={20} color="#F43F5E" />
-                  <View>
-                    <Text style={styles.menuText}>YouTube Hesabı (Premium)</Text>
-                    <Text style={styles.menuSubText}>
-                      Reklamsız video için tek seferlik giriş
-                    </Text>
-                  </View>
+
+                <View style={styles.menuIcon}>
+                  <Ionicons
+                    name="logo-youtube"
+                    size={23}
+                    color="#F43F5E"
+                  />
                 </View>
-                <View style={ytConnected ? styles.connectedPill : styles.connectActionPill}>
-                  <Text style={ytConnected ? styles.connectedText : styles.connectActionText}>
-                    {ytConnected ? 'Bağlı' : 'Bağla'}
+
+                <View style={styles.menuInfo}>
+                  <Text style={styles.menuTitle}>
+                    YouTube Hesabı
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    Premium bağlantısı
                   </Text>
                 </View>
+
+                <View style={
+                  ytConnected
+                    ? styles.connectedPill
+                    : styles.connectPill
+                }>
+                  <Text style={[
+                    styles.pillText,
+                    { color: ytConnected ? C.green : C.yellow },
+                  ]}>
+                    {ytConnected ? 'Kaydedildi' : 'Bağla'}
+                  </Text>
+                </View>
+
               </TouchableOpacity>
 
               <View style={styles.divider} />
 
-              {/* Notion Durumu */}
               <View style={styles.menuRow}>
-                <View style={styles.menuLeft}>
-                  <Ionicons name="sync-circle-outline" size={20} color="#86EFAC" />
-                  <Text style={styles.menuText}>Notion Senkronizasyonu</Text>
+
+                <View style={styles.menuIcon}>
+                  <Ionicons
+                    name="sync-circle-outline"
+                    size={23}
+                    color={C.green}
+                  />
                 </View>
-                <View style={styles.connectedPill}>
-                  <Text style={styles.connectedText}>Bağlı</Text>
+
+                <View style={styles.menuInfo}>
+                  <Text style={styles.menuTitle}>
+                    Notion Senkronizasyonu
+                  </Text>
+                  <Text style={styles.smallMuted}>
+                    Kelime koleksiyonun
+                  </Text>
                 </View>
+
+                <View style={
+                  notionConnected
+                    ? styles.connectedPill
+                    : styles.neutralPill
+                }>
+                  <Text style={[
+                    styles.pillText,
+                    { color: notionConnected ? C.green : C.lavender },
+                  ]}>
+                    {notionConnected === null
+                      ? 'Belirsiz'
+                      : notionConnected
+                        ? 'Yapılandırıldı'
+                        : 'Bağlı değil'}
+                  </Text>
+                </View>
+
               </View>
+
             </BlurView>
 
-            {/* ÇIKIŞ YAP */}
+
+            {/* CIKIS */}
+
             <TouchableOpacity
               style={styles.logoutButton}
               onPress={confirmLogout}
               activeOpacity={0.85}
             >
-              <Ionicons name="log-out-outline" size={20} color="#FDA4AF" />
-              <Text style={styles.logoutText}>Çıkış Yap</Text>
+              <Ionicons
+                name="log-out-outline"
+                size={21}
+                color={C.red}
+              />
+              <Text style={styles.logoutText}>
+                Çıkış Yap
+              </Text>
             </TouchableOpacity>
+
           </ScrollView>
 
-          {/* TAM SAYFA PROFİL & ŞİFRE GÜNCELLEME EKRANI */}
-          <Modal visible={showEditModal} animationType="slide">
-            <ImageBackground source={bgSource} style={styles.backgroundImage}>
+
+          {/* ============================================
+              HESABIM EKRANI
+              ============================================ */}
+
+          <Modal
+            visible={showAccount}
+            animationType="slide"
+            onRequestClose={closeAccount}
+          >
+
+            <ImageBackground source={bgSource} style={styles.background}>
               <LinearGradient
-                colors={['rgba(26, 11, 46, 0.75)', 'rgba(26, 11, 46, 0.96)', 'rgba(26, 11, 46, 1)']}
-                style={styles.overlay}
+                colors={[
+                  'rgba(26,11,46,0.65)',
+                  'rgba(26,11,46,0.9)',
+                  'rgba(26,11,46,1)',
+                ]}
+                style={styles.root}
               >
+
                 <SafeAreaView style={styles.container}>
-                  <View style={styles.editScreenHeader}>
+
+                  <View style={styles.accountHeader}>
+
                     <TouchableOpacity
-                      onPress={() => setShowEditModal(false)}
-                      style={styles.editBackBtn}
-                      activeOpacity={0.75}
+                      onPress={closeAccount}
+                      style={styles.backButton}
                     >
-                      <Ionicons name="arrow-back" size={22} color="#C4B5FD" />
+                      <Ionicons
+                        name="arrow-back"
+                        size={22}
+                        color={C.lavender}
+                      />
                     </TouchableOpacity>
-                    <Text style={styles.editScreenTitle}>Hesap & Profil Düzenle</Text>
-                    <TouchableOpacity
-                      onPress={handleSaveProfile}
-                      disabled={isSavingProfile}
-                      style={styles.editTopSaveBtn}
-                      activeOpacity={0.8}
-                    >
-                      {isSavingProfile ? (
-                        <ActivityIndicator size="small" color="#1E1B4B" />
-                      ) : (
-                        <Text style={styles.editTopSaveText}>Kaydet</Text>
-                      )}
-                    </TouchableOpacity>
+
+                    <Text style={styles.title}>Hesabım</Text>
+
+                    <View style={styles.headerShield}>
+                      <Ionicons
+                        name="shield-checkmark-outline"
+                        size={24}
+                        color={C.yellow}
+                      />
+                    </View>
+
                   </View>
 
                   <KeyboardAvoidingView
+                    style={styles.root}
                     behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                    style={{ flex: 1 }}
                   >
+
                     <ScrollView
-                      contentContainerStyle={styles.editScroll}
+                      contentContainerStyle={styles.accountScroll}
+                      keyboardShouldPersistTaps="handled"
                       showsVerticalScrollIndicator={false}
                     >
-                      {/* Büyük Sarı Avatar Önizleme */}
-                      <View style={styles.editAvatarSection}>
-                        <View style={styles.editLargeAvatar}>
-                          <Text style={styles.editLargeAvatarText}>{liveEditInitial}</Text>
+
+                      <View style={styles.accountHero}>
+
+                        <View style={styles.largeAvatar}>
+                          <Text style={styles.largeAvatarText}>
+                            {avatarInitial}
+                          </Text>
                         </View>
-                        <Text style={styles.editPreviewName}>{liveEditPreviewName}</Text>
-                        <Text style={styles.editRequiredHint}>
-                          * ile işaretli alanlar zorunludur
+
+                        <Text style={styles.accountName}>
+                          {displayName}
                         </Text>
+
+                        {!!account.username && (
+                          <Text style={styles.accountUsername}>
+                            @{account.username}
+                          </Text>
+                        )}
+
+                        <Text style={styles.smallMuted}>
+                          Lexify üyesi
+                        </Text>
+
                       </View>
 
-                      {/* ZORUNLU KİŞİSEL BİLGİLER KARTI */}
-                      <BlurView intensity={40} tint="dark" style={styles.sectionCard}>
-                        <Text style={styles.sectionTitle}>Kişisel Bilgiler</Text>
 
-                        <View style={styles.editNameRow}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.fieldLabel}>
-                              İsim <Text style={styles.requiredStar}>*</Text>
-                            </Text>
-                            <TextInput
-                              style={styles.input}
-                              value={editFirstName}
-                              onChangeText={setEditFirstName}
-                              placeholder="İsminiz"
-                              placeholderTextColor="#94A3B8"
-                            />
-                          </View>
+                      {/* KISISEL BILGILER */}
 
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.fieldLabel}>
-                              Soyisim <Text style={styles.requiredStar}>*</Text>
-                            </Text>
-                            <TextInput
-                              style={styles.input}
-                              value={editLastName}
-                              onChangeText={setEditLastName}
-                              placeholder="Soyisminiz"
-                              placeholderTextColor="#94A3B8"
-                            />
-                          </View>
-                        </View>
+                      <BlurView
+                        intensity={40}
+                        tint="dark"
+                        style={styles.sectionCard}
+                      >
 
-                        <Text style={styles.fieldLabel}>
-                          Kullanıcı Adı <Text style={styles.requiredStar}>*</Text>
-                        </Text>
-                        <TextInput
-                          style={styles.input}
-                          value={editUsername}
-                          onChangeText={setEditUsername}
-                          placeholder="Örn: ladypadme"
-                          placeholderTextColor="#94A3B8"
-                          autoCapitalize="none"
-                        />
+                        <View style={styles.cardHeader}>
 
-                        <Text style={styles.fieldLabel}>
-                          Gmail / E-posta <Text style={styles.requiredStar}>*</Text>
-                        </Text>
-                        <TextInput
-                          style={styles.input}
-                          value={editEmail}
-                          onChangeText={setEditEmail}
-                          placeholder="ornek@gmail.com"
-                          placeholderTextColor="#94A3B8"
-                          keyboardType="email-address"
-                          autoCapitalize="none"
-                        />
-                      </BlurView>
-
-                      {/* GÜVENLİ ŞİFRE GÜNCELLEME KARTI */}
-                      <BlurView intensity={40} tint="dark" style={styles.sectionCard}>
-                        <View style={styles.passwordCardHeader}>
-                          <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
-                            Şifre Güncelleme
-                          </Text>
-                          <View style={styles.maskedPassPill}>
-                            <Ionicons name="lock-closed" size={12} color="#FEF08A" />
-                            <Text style={styles.maskedPassText}>••••••••</Text>
-                          </View>
-                        </View>
-
-                        <Text style={styles.passwordHint}>
-                          Mevcut şifren güvenlik nedeniyle gizlidir. Şifreni değiştirmek istemiyorsan aşağıdaki alanları boş bırak.
-                        </Text>
-
-                        <Text style={styles.fieldLabel}>Yeni Şifre</Text>
-                        <View style={styles.passwordInputWrap}>
-                          <TextInput
-                            style={styles.passwordInput}
-                            value={newPassword}
-                            onChangeText={setNewPassword}
-                            placeholder="En az 6 karakter"
-                            placeholderTextColor="#94A3B8"
-                            secureTextEntry={!showNewPassword}
-                            autoCapitalize="none"
+                          <Ionicons
+                            name="person-circle-outline"
+                            size={22}
+                            color={C.yellow}
                           />
+
+                          <Text style={styles.cardTitle}>
+                            Kişisel Bilgiler
+                          </Text>
+
                           <TouchableOpacity
-                            onPress={() => setShowNewPassword((prev) => !prev)}
-                            style={styles.eyeButton}
+                            disabled={saving || changingPassword}
+                            style={styles.editButton}
+                            onPress={toggleEditing}
                           >
                             <Ionicons
-                              name={showNewPassword ? 'eye-off-outline' : 'eye-outline'}
-                              size={19}
-                              color="#C4B5FD"
+                              name={editing ? 'close-outline' : 'pencil-outline'}
+                              size={15}
+                              color={C.yellow}
                             />
+
+                            <Text style={styles.editText}>
+                              {editing ? 'Vazgeç' : 'Düzenle'}
+                            </Text>
                           </TouchableOpacity>
+
                         </View>
 
-                        <Text style={styles.fieldLabel}>Yeni Şifre (Tekrar)</Text>
-                        <TextInput
-                          style={styles.input}
-                          value={confirmPassword}
-                          onChangeText={setConfirmPassword}
-                          placeholder="Yeni şifreni tekrar gir"
-                          placeholderTextColor="#94A3B8"
-                          secureTextEntry={!showNewPassword}
-                          autoCapitalize="none"
-                        />
+                        {editing ? (
+
+                          <>
+
+                            <FormField
+                              icon="person-outline"
+                              label="Ad"
+                              value={draft.first_name}
+                              onChangeText={value =>
+                                updateDraft('first_name', value)
+                              }
+                              placeholder="Adınız"
+                              editable={!saving}
+                            />
+
+                            <FormField
+                              icon="person-outline"
+                              label="Soyad"
+                              value={draft.last_name}
+                              onChangeText={value =>
+                                updateDraft('last_name', value)
+                              }
+                              placeholder="Soyadınız"
+                              editable={!saving}
+                            />
+
+                            <FormField
+                              icon="at-outline"
+                              label="Kullanıcı adı"
+                              value={draft.username}
+                              onChangeText={value =>
+                                updateDraft('username', value)
+                              }
+                              noCapital
+                              editable={!saving}
+                            />
+
+                            <FormField
+                              icon="mail-outline"
+                              label="E-posta adresi"
+                              value={draft.email}
+                              onChangeText={value =>
+                                updateDraft('email', value)
+                              }
+                              email
+                              editable={!saving}
+                            />
+
+                            <PrimaryButton
+                              title="Bilgileri Kaydet"
+                              icon="checkmark-circle-outline"
+                              loading={saving}
+                              disabled={changingPassword}
+                              onPress={() => void saveProfile()}
+                            />
+
+                          </>
+
+                        ) : (
+
+                          <>
+
+                            <InfoRow
+                              icon="person-outline"
+                              label="Ad"
+                              value={account.first_name}
+                            />
+
+                            <View style={styles.infoDivider} />
+
+                            <InfoRow
+                              icon="person-outline"
+                              label="Soyad"
+                              value={account.last_name}
+                            />
+
+                            <View style={styles.infoDivider} />
+
+                            <InfoRow
+                              icon="at-outline"
+                              label="Kullanıcı adı"
+                              value={account.username}
+                            />
+
+                            <View style={styles.infoDivider} />
+
+                            <InfoRow
+                              icon="mail-outline"
+                              label="E-posta adresi"
+                              value={account.email}
+                            />
+
+                          </>
+
+                        )}
+
                       </BlurView>
 
-                      <TouchableOpacity
-                        style={[styles.saveFullBtn, isSavingProfile && { opacity: 0.7 }]}
-                        onPress={handleSaveProfile}
-                        disabled={isSavingProfile}
-                        activeOpacity={0.85}
+
+                      {/* HESAP GUVENLIGI */}
+
+                      <BlurView
+                        intensity={40}
+                        tint="dark"
+                        style={styles.sectionCard}
                       >
-                        {isSavingProfile ? (
-                          <ActivityIndicator size="small" color="#1E1B4B" />
-                        ) : (
-                          <Text style={styles.saveBtnText}>Değişiklikleri Kaydet</Text>
+
+                        <View style={styles.cardHeader}>
+
+                          <Ionicons
+                            name="shield-checkmark-outline"
+                            size={22}
+                            color={C.yellow}
+                          />
+
+                          <Text style={styles.cardTitle}>
+                            Hesap Güvenliği
+                          </Text>
+
+                        </View>
+
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          disabled={changingPassword || saving}
+                          style={styles.securityRow}
+                          onPress={() => {
+
+                            if (showSecurity) {
+                              resetPasswords();
+                            }
+
+                            setShowSecurity(!showSecurity);
+                          }}
+                        >
+
+                          <View style={styles.infoIcon}>
+                            <Ionicons
+                              name="lock-closed-outline"
+                              size={21}
+                              color={C.lavender}
+                            />
+                          </View>
+
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.infoLabel}>Şifre</Text>
+                            <Text style={styles.maskedPassword}>
+                              ••••••••••
+                            </Text>
+                          </View>
+
+                          <Text style={styles.editText}>
+                            {showSecurity ? 'Kapat' : 'Değiştir'}
+                          </Text>
+
+                          <Ionicons
+                            name={showSecurity ? 'chevron-up' : 'chevron-forward'}
+                            size={18}
+                            color={C.yellow}
+                          />
+
+                        </TouchableOpacity>
+
+                        {showSecurity && (
+
+                          <>
+
+                            <FormField
+                              icon="lock-closed-outline"
+                              label="Mevcut şifre"
+                              value={currentPassword}
+                              onChangeText={setCurrentPassword}
+                              placeholder="Mevcut şifren"
+                              password
+                              editable={!changingPassword}
+                            />
+
+                            <FormField
+                              icon="lock-closed-outline"
+                              label="Yeni şifre"
+                              value={newPassword}
+                              onChangeText={setNewPassword}
+                              placeholder="En az 8 karakter"
+                              password
+                              editable={!changingPassword}
+                            />
+
+                            <FormField
+                              icon="lock-closed-outline"
+                              label="Yeni şifre (tekrar)"
+                              value={confirmPassword}
+                              onChangeText={setConfirmPassword}
+                              placeholder="Yeni şifreni doğrula"
+                              password
+                              editable={!changingPassword}
+                            />
+
+                            <PrimaryButton
+                              title="Şifreyi Güncelle"
+                              icon="shield-checkmark-outline"
+                              loading={changingPassword}
+                              disabled={saving}
+                              onPress={() => void savePassword()}
+                            />
+
+                          </>
+
                         )}
-                      </TouchableOpacity>
+
+                        <View style={styles.securityHint}>
+
+                          <Ionicons
+                            name="information-circle-outline"
+                            size={17}
+                            color={C.muted}
+                          />
+
+                          <Text style={styles.hintText}>
+                            Şifren güvenliğin için görüntülenmez.
+                          </Text>
+
+                        </View>
+
+                      </BlurView>
+
+                      <Text style={styles.footer}>
+                        Lexify · Hesap ve Gizlilik
+                      </Text>
+
                     </ScrollView>
+
                   </KeyboardAvoidingView>
+
+                  {renderAlert(true)}
+
                 </SafeAreaView>
               </LinearGradient>
             </ImageBackground>
           </Modal>
 
-          {/* ABONELİK MODAL */}
-          <Modal visible={showProModal} transparent animationType="slide">
+
+          {/* ABONELIK MODALI */}
+
+          <Modal
+            visible={showProModal}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setShowProModal(false)}
+          >
+
             <View style={styles.modalBackdrop}>
-              <BlurView intensity={60} tint="dark" style={styles.modalCard}>
+
+              <BlurView
+                intensity={60}
+                tint="dark"
+                style={styles.modalCard}
+              >
+
                 <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>Lexify Pro</Text>
+
+                  <Text style={styles.modalTitle}>
+                    Lexify Pro
+                  </Text>
+
                   <TouchableOpacity onPress={() => setShowProModal(false)}>
-                    <Ionicons name="close" size={24} color="#C4B5FD" />
+                    <Ionicons name="close" size={24} color={C.lavender} />
                   </TouchableOpacity>
+
                 </View>
 
                 <Text style={styles.modalSubtitle}>
@@ -683,142 +1620,258 @@ export default function ProfileScreen({ onLogout }: any) {
                 </Text>
 
                 <TouchableOpacity
-                  style={[styles.planOption, selectedPlan === 'yearly' && styles.planOptionActive]}
+                  style={[
+                    styles.planOption,
+                    selectedPlan === 'yearly' && styles.planOptionActive,
+                  ]}
                   onPress={() => setSelectedPlan('yearly')}
                 >
-                  <View>
+
+                  <View style={{ flex: 1 }}>
                     <Text style={styles.planName}>Yıllık Plan</Text>
-                    <Text style={styles.planDesc}>%40 İndirim • Aylık ₺59,90</Text>
+                    <Text style={styles.smallMuted}>
+                      %40 İndirim • Aylık ₺59,90
+                    </Text>
                   </View>
+
                   <Text style={styles.planPrice}>₺719 / yıl</Text>
+
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.planOption, selectedPlan === 'monthly' && styles.planOptionActive]}
+                  style={[
+                    styles.planOption,
+                    selectedPlan === 'monthly' && styles.planOptionActive,
+                  ]}
                   onPress={() => setSelectedPlan('monthly')}
                 >
-                  <View>
+
+                  <View style={{ flex: 1 }}>
                     <Text style={styles.planName}>Aylık Plan</Text>
-                    <Text style={styles.planDesc}>İstediğin zaman iptal et</Text>
+                    <Text style={styles.smallMuted}>
+                      İstediğin zaman iptal et
+                    </Text>
                   </View>
+
                   <Text style={styles.planPrice}>₺99 / ay</Text>
+
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.upgradeBtn} onPress={handleActivatePro}>
-                  <Text style={styles.upgradeBtnText}>7 Gün Ücretsiz Dene</Text>
-                </TouchableOpacity>
+                <PrimaryButton
+                  title="Pro Demoyu Etkinleştir"
+                  icon="sparkles-outline"
+                  onPress={() => void handleActivatePro()}
+                />
+
+                <Text style={styles.footer}>
+                  Demo sürümü · Ödeme alınmaz
+                </Text>
+
               </BlurView>
+
             </View>
+
           </Modal>
 
-          {/* YOUTUBE PREMIUM GİRİŞ MODALI */}
-          <Modal visible={showYoutubeModal} animationType="slide">
-            <SafeAreaView style={styles.ytModalContainer}>
-              <View style={styles.ytModalHeader}>
-                <TouchableOpacity
-                  onPress={() => setShowYoutubeModal(false)}
-                  style={styles.ytCloseBtn}
-                >
-                  <Ionicons name="close" size={22} color="#FDF4FF" />
+
+          {/* YOUTUBE MODALI */}
+
+          <Modal
+            visible={showYoutubeModal}
+            animationType="slide"
+            onRequestClose={() => setShowYoutubeModal(false)}
+          >
+
+            <SafeAreaView style={styles.ytContainer}>
+
+              <View style={styles.ytHeader}>
+
+                <TouchableOpacity onPress={() => setShowYoutubeModal(false)}>
+                  <Ionicons name="close" size={23} color={C.white} />
                 </TouchableOpacity>
-                <Text style={styles.ytModalTitle}>YouTube Hesabına Giriş</Text>
+
+                <Text style={styles.ytTitle}>
+                  YouTube Hesabına Giriş
+                </Text>
+
                 <TouchableOpacity
-                  onPress={handleConfirmYoutubeConnected}
-                  style={styles.ytDoneBtn}
+                  style={styles.ytDoneButton}
+                  onPress={() => void handleConfirmYoutubeConnected()}
                 >
                   <Text style={styles.ytDoneText}>Tamam</Text>
                 </TouchableOpacity>
+
               </View>
 
               <WebView
                 source={{ uri: YOUTUBE_LOGIN_URL }}
-                sharedCookiesEnabled
-                thirdPartyCookiesEnabled
+                incognito
+                sharedCookiesEnabled={false}
+                thirdPartyCookiesEnabled={false}
                 javaScriptEnabled
                 domStorageEnabled
                 userAgent="Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
                 style={{ flex: 1 }}
               />
+
             </SafeAreaView>
+
           </Modal>
+
+          {renderAlert(false)}
+
         </SafeAreaView>
       </LinearGradient>
     </ImageBackground>
   );
 }
 
+
+// ======================================================
+// TASARIM
+// ======================================================
+
 const styles = StyleSheet.create({
-  backgroundImage: { flex: 1, width: '100%', height: '100%' },
-  overlay: { flex: 1 },
-  container: { flex: 1, paddingTop: Platform.OS === 'android' ? 36 : 8 },
-  header: { alignItems: 'center', paddingVertical: 14 },
-  title: { fontSize: 20, fontWeight: 'bold', color: '#FDF4FF', letterSpacing: 0.3 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 32 },
+
+  root: { flex: 1 },
+
+  background: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
+
+  container: {
+    flex: 1,
+    paddingTop: Platform.OS === 'android' ? 36 : 8,
+  },
+
+  header: {
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
+
+  title: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: C.white,
+    letterSpacing: 0.3,
+  },
+
+  scroll: {
+    paddingHorizontal: 20,
+    paddingBottom: 32,
+  },
 
   profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(30, 15, 50, 0.5)',
-    padding: 18,
+    backgroundColor: 'rgba(30,15,50,0.5)',
+    padding: 17,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(254, 240, 138, 0.25)',
+    borderColor: 'rgba(254,240,138,0.25)',
     overflow: 'hidden',
     marginBottom: 16,
   },
+
   avatarCircle: {
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: 'rgba(254, 240, 138, 0.2)',
+    backgroundColor: 'rgba(254,240,138,0.2)',
     borderWidth: 1.5,
-    borderColor: '#FEF08A',
+    borderColor: C.yellow,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
   },
-  avatarLetter: { color: '#FEF08A', fontSize: 26, fontWeight: 'bold' },
-  avatarEditDot: {
-    position: 'absolute',
-    bottom: -2,
-    right: -2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#FEF08A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#1E1B4B',
+
+  avatarLetter: {
+    color: C.yellow,
+    fontSize: 26,
+    fontWeight: 'bold',
   },
-  profileInfo: { flex: 1, paddingRight: 8 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  username: { color: '#FDF4FF', fontSize: 20, fontWeight: 'bold', flexShrink: 1 },
-  nicknameText: { color: '#C4B5FD', fontSize: 13, fontWeight: '600', marginTop: 2 },
+
+  profileInfo: {
+    flex: 1,
+    paddingRight: 8,
+    gap: 4,
+  },
+
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexWrap: 'wrap',
+  },
+
+  username: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: C.white,
+    flexShrink: 1,
+  },
+
+  nickname: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: C.lavender,
+  },
+
+  smallMuted: {
+    fontSize: 11,
+    lineHeight: 17,
+    color: C.muted,
+  },
+
   planBadge: {
-    backgroundColor: 'rgba(196, 181, 253, 0.18)',
+    backgroundColor: 'rgba(196,181,253,0.18)',
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 8,
   },
-  planBadgePro: { backgroundColor: '#FEF08A' },
-  planBadgeText: { color: '#C4B5FD', fontSize: 10, fontWeight: 'bold' },
-  planBadgeTextPro: { color: '#1E1B4B' },
-  emailText: { color: '#94A3B8', fontSize: 12, marginTop: 3 },
 
-  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
+  planBadgePro: {
+    backgroundColor: C.yellow,
+  },
+
+  planBadgeText: {
+    color: C.lavender,
+    fontSize: 9,
+    fontWeight: 'bold',
+  },
+
+  statsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 16,
+  },
+
   statBox: {
     flex: 1,
     alignItems: 'center',
-    backgroundColor: 'rgba(30, 15, 50, 0.45)',
+    backgroundColor: 'rgba(30,15,50,0.45)',
     paddingVertical: 14,
+    paddingHorizontal: 4,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(254, 240, 138, 0.15)',
+    borderColor: 'rgba(254,240,138,0.15)',
     overflow: 'hidden',
   },
-  statValue: { color: '#FDF4FF', fontSize: 18, fontWeight: 'bold', marginTop: 6 },
-  statLabel: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
+
+  statValue: {
+    color: C.white,
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginTop: 7,
+  },
+
+  statLabel: {
+    color: C.muted,
+    fontSize: 11,
+    marginTop: 4,
+  },
 
   proBanner: {
     flexDirection: 'row',
@@ -826,256 +1879,482 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(254, 240, 138, 0.4)',
+    borderColor: 'rgba(254,240,138,0.4)',
     marginBottom: 16,
     gap: 12,
   },
-  proIconWrap: {
-    backgroundColor: 'rgba(254, 240, 138, 0.15)',
+
+  proIcon: {
+    backgroundColor: 'rgba(254,240,138,0.15)',
     padding: 10,
     borderRadius: 14,
   },
-  proTitle: { color: '#FEF08A', fontSize: 16, fontWeight: 'bold' },
-  proSubtitle: { color: '#E2E8F0', fontSize: 12, marginTop: 3, lineHeight: 17 },
+
+  proTitle: {
+    color: C.yellow,
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+
+  proSubtitle: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    marginTop: 3,
+    lineHeight: 17,
+  },
 
   sectionCard: {
-    backgroundColor: 'rgba(30, 15, 50, 0.45)',
+    backgroundColor: 'rgba(30,15,50,0.45)',
     padding: 18,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(196, 181, 253, 0.2)',
+    borderColor: 'rgba(196,181,253,0.2)',
     overflow: 'hidden',
     marginBottom: 16,
   },
+
   sectionTitle: {
-    color: '#C4B5FD',
+    color: C.lavender,
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 14,
-    letterSpacing: 0.4,
   },
-  levelRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
+
+  levelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+
   levelChip: {
     flex: 1,
     alignItems: 'center',
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(196, 181, 253, 0.2)',
+    borderColor: 'rgba(196,181,253,0.2)',
   },
-  levelChipActive: { backgroundColor: '#FEF08A', borderColor: '#FEF08A' },
-  levelChipText: { color: '#C4B5FD', fontSize: 13, fontWeight: '600' },
-  levelChipTextActive: { color: '#1E1B4B', fontWeight: 'bold' },
+
+  levelActive: {
+    backgroundColor: C.yellow,
+    borderColor: C.yellow,
+  },
+
+  levelText: {
+    color: C.lavender,
+    fontSize: 13,
+    fontWeight: '600',
+  },
 
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     paddingVertical: 6,
+    gap: 10,
   },
-  menuLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, paddingRight: 10 },
-  menuText: { color: '#FDF4FF', fontSize: 15, fontWeight: '500' },
-  menuSubText: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
-  divider: { height: 1, backgroundColor: 'rgba(255, 255, 255, 0.08)', marginVertical: 14 },
+
+  menuIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: 'rgba(196,181,253,0.08)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  menuInfo: {
+    flex: 1,
+    gap: 3,
+  },
+
+  menuTitle: {
+    color: C.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    marginVertical: 13,
+  },
+
   connectedPill: {
-    backgroundColor: 'rgba(134, 239, 172, 0.16)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    backgroundColor: 'rgba(134,239,172,0.16)',
+    paddingHorizontal: 9,
+    paddingVertical: 6,
     borderRadius: 10,
   },
-  connectedText: { color: '#86EFAC', fontSize: 12, fontWeight: 'bold' },
-  connectActionPill: {
-    backgroundColor: 'rgba(254, 240, 138, 0.18)',
+
+  connectPill: {
+    backgroundColor: 'rgba(254,240,138,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(254, 240, 138, 0.4)',
+    borderColor: 'rgba(254,240,138,0.35)',
     paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingVertical: 6,
     borderRadius: 10,
   },
-  connectActionText: { color: '#FEF08A', fontSize: 12, fontWeight: 'bold' },
+
+  neutralPill: {
+    backgroundColor: 'rgba(196,181,253,0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+
+  pillText: {
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
 
   logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: 'rgba(244, 63, 94, 0.14)',
+    backgroundColor: 'rgba(244,63,94,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(244, 63, 94, 0.4)',
+    borderColor: 'rgba(244,63,94,0.4)',
     paddingVertical: 15,
     borderRadius: 16,
   },
-  logoutText: { color: '#FDA4AF', fontSize: 16, fontWeight: 'bold' },
 
-  // TAM SAYFA PROFİL & ŞİFRE DÜZENLEME EKRANI STİLLERİ
-  editScreenHeader: {
+  logoutText: {
+    color: C.red,
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+
+
+  // HESABIM
+
+  accountHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingVertical: 12,
   },
-  editBackBtn: {
-    padding: 8,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderRadius: 12,
+
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: 'rgba(196,181,253,0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(196, 181, 253, 0.2)',
-  },
-  editScreenTitle: { fontSize: 18, fontWeight: 'bold', color: '#FDF4FF' },
-  editTopSaveBtn: {
-    backgroundColor: '#FEF08A',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  editTopSaveText: { color: '#1E1B4B', fontSize: 13, fontWeight: 'bold' },
-  editScroll: { paddingHorizontal: 20, paddingBottom: 36 },
-  editAvatarSection: {
-    alignItems: 'center',
-    marginTop: 6,
-    marginBottom: 20,
-  },
-  editLargeAvatar: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    backgroundColor: 'rgba(254, 240, 138, 0.22)',
-    borderWidth: 2,
-    borderColor: '#FEF08A',
+    borderColor: 'rgba(196,181,253,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
   },
-  editLargeAvatarText: { color: '#FEF08A', fontSize: 36, fontWeight: 'bold' },
-  editPreviewName: { color: '#FDF4FF', fontSize: 19, fontWeight: 'bold' },
-  editRequiredHint: { color: '#94A3B8', fontSize: 12, marginTop: 4 },
-  editNameRow: { flexDirection: 'row', gap: 10 },
-  fieldLabel: { color: '#C4B5FD', fontSize: 12, fontWeight: '600', marginBottom: 5, marginTop: 10 },
-  requiredStar: { color: '#FEF08A', fontWeight: 'bold' },
-  input: {
-    backgroundColor: 'rgba(0, 0, 0, 0.35)',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    color: '#FDF4FF',
-    borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.35)',
+
+  headerShield: {
+    width: 40,
+    alignItems: 'center',
   },
-  passwordCardHeader: {
+
+  accountScroll: {
+    paddingHorizontal: 20,
+    paddingBottom: 35,
+  },
+
+  accountHero: {
+    alignItems: 'center',
+    paddingTop: 14,
+    paddingBottom: 27,
+    gap: 7,
+  },
+
+  largeAvatar: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: 'rgba(254,240,138,0.2)',
+    borderWidth: 2,
+    borderColor: C.yellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 5,
+  },
+
+  largeAvatarText: {
+    color: C.yellow,
+    fontSize: 39,
+    fontWeight: 'bold',
+  },
+
+  accountName: {
+    color: C.white,
+    fontSize: 23,
+    fontWeight: 'bold',
+  },
+
+  accountUsername: {
+    color: C.lavender,
+    fontSize: 14,
+  },
+
+  cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
+    gap: 9,
+    marginBottom: 17,
   },
-  maskedPassPill: {
+
+  cardTitle: {
+    flex: 1,
+    color: C.white,
+    fontSize: 15,
+    fontWeight: 'bold',
+  },
+
+  editButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(254, 240, 138, 0.14)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
+    backgroundColor: 'rgba(254,240,138,0.1)',
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 9,
   },
-  maskedPassText: { color: '#FEF08A', fontSize: 12, fontWeight: 'bold', letterSpacing: 1 },
-  passwordHint: { color: '#94A3B8', fontSize: 12, lineHeight: 17, marginBottom: 4 },
-  passwordInputWrap: {
+
+  editText: {
+    color: C.yellow,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+  infoRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    gap: 12,
+    paddingVertical: 7,
+  },
+
+  infoIcon: {
+    width: 39,
+    height: 39,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.35)',
-  },
-  passwordInput: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    color: '#FDF4FF',
-  },
-  eyeButton: { paddingHorizontal: 12, paddingVertical: 10 },
-  saveFullBtn: {
-    backgroundColor: '#FEF08A',
-    paddingVertical: 15,
-    borderRadius: 16,
+    backgroundColor: 'rgba(167,139,250,0.1)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
   },
-  saveBtnText: { color: '#1E1B4B', fontWeight: 'bold', fontSize: 15 },
+
+  infoLabel: {
+    color: C.muted,
+    fontSize: 11,
+    marginBottom: 5,
+  },
+
+  infoValue: {
+    color: C.white,
+    fontSize: 15,
+    fontWeight: '500',
+  },
+
+  infoDivider: {
+    height: 1,
+    backgroundColor: 'rgba(196,181,253,0.12)',
+    marginVertical: 8,
+  },
+
+  fieldGroup: {
+    marginBottom: 13,
+    gap: 7,
+  },
+
+  fieldLabel: {
+    color: C.lavender,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 12,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.35)',
+    borderRadius: 12,
+  },
+
+  input: {
+    flex: 1,
+    fontSize: 14,
+    paddingVertical: 13,
+    color: C.white,
+  },
+
+  eyeButton: {
+    paddingVertical: 10,
+    paddingLeft: 4,
+  },
+
+  primaryButton: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: C.yellow,
+    paddingVertical: 14,
+    borderRadius: 14,
+    marginTop: 8,
+  },
+
+  primaryButtonText: {
+    fontSize: 15,
+    fontWeight: 'bold',
+    color: C.dark,
+  },
+
+  securityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    marginBottom: 12,
+  },
+
+  maskedPassword: {
+    color: C.white,
+    fontSize: 16,
+    letterSpacing: 3,
+  },
+
+  securityHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(196,181,253,0.12)',
+    marginTop: 6,
+  },
+
+  hintText: {
+    color: C.muted,
+    fontSize: 11,
+    lineHeight: 17,
+    flex: 1,
+  },
+
+  footer: {
+    color: C.muted,
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 10,
+  },
+
+
+  // ABONELIK
 
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: 'rgba(0,0,0,0.7)',
     justifyContent: 'flex-end',
     padding: 16,
   },
+
   modalCard: {
-    backgroundColor: 'rgba(26, 11, 46, 0.95)',
+    backgroundColor: 'rgba(26,11,46,0.95)',
     borderRadius: 28,
     padding: 22,
     borderWidth: 1.5,
-    borderColor: 'rgba(254, 240, 138, 0.35)',
+    borderColor: 'rgba(254,240,138,0.35)',
     overflow: 'hidden',
   },
+
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
-  modalTitle: { color: '#FEF08A', fontSize: 22, fontWeight: 'bold' },
-  modalSubtitle: { color: '#C4B5FD', fontSize: 14, marginBottom: 18, lineHeight: 20 },
+
+  modalTitle: {
+    color: C.yellow,
+    fontSize: 22,
+    fontWeight: 'bold',
+  },
+
+  modalSubtitle: {
+    color: C.lavender,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 18,
+  },
+
   planOption: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     padding: 16,
     borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: 'rgba(255,255,255,0.05)',
     borderWidth: 1.5,
-    borderColor: 'rgba(196, 181, 253, 0.2)',
+    borderColor: 'rgba(196,181,253,0.2)',
     marginBottom: 12,
   },
-  planOptionActive: {
-    borderColor: '#FEF08A',
-    backgroundColor: 'rgba(254, 240, 138, 0.12)',
-  },
-  planName: { color: '#FDF4FF', fontSize: 16, fontWeight: 'bold' },
-  planDesc: { color: '#94A3B8', fontSize: 12, marginTop: 3 },
-  planPrice: { color: '#FEF08A', fontSize: 16, fontWeight: 'bold' },
-  upgradeBtn: {
-    backgroundColor: '#FEF08A',
-    paddingVertical: 16,
-    borderRadius: 16,
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  upgradeBtnText: { color: '#1E1B4B', fontSize: 16, fontWeight: 'bold' },
 
-  // YOUTUBE LOGIN MODAL
-  ytModalContainer: {
+  planOptionActive: {
+    borderColor: C.yellow,
+    backgroundColor: 'rgba(254,240,138,0.12)',
+  },
+
+  planName: {
+    color: C.white,
+    fontSize: 16,
+    fontWeight: 'bold',
+    marginBottom: 4,
+  },
+
+  planPrice: {
+    color: C.yellow,
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+
+
+  // YOUTUBE
+
+  ytContainer: {
     flex: 1,
     backgroundColor: '#130B29',
     paddingTop: Platform.OS === 'android' ? 30 : 0,
   },
-  ytModalHeader: {
+
+  ytHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
+    gap: 8,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(196, 181, 253, 0.2)',
+    borderBottomColor: 'rgba(196,181,253,0.2)',
   },
-  ytCloseBtn: { padding: 6 },
-  ytModalTitle: { color: '#FDF4FF', fontSize: 16, fontWeight: 'bold' },
-  ytDoneBtn: {
-    backgroundColor: '#FEF08A',
+
+  ytTitle: {
+    color: C.white,
+    fontSize: 15,
+    fontWeight: 'bold',
+    flex: 1,
+    textAlign: 'center',
+  },
+
+  ytDoneButton: {
+    backgroundColor: C.yellow,
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 10,
   },
-  ytDoneText: { color: '#1E1B4B', fontSize: 13, fontWeight: 'bold' },
+
+  ytDoneText: {
+    color: C.dark,
+    fontSize: 13,
+    fontWeight: 'bold',
+  },
+
 });

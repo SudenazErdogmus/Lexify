@@ -24,7 +24,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAccountStorage } from '../utils/accountStorage';
 import { useFocusEffect } from '@react-navigation/native';
 import { loadUniversalVideo, removeUniversalVideoPayload } from '../utils/universalVideoLibrary';
 
@@ -999,6 +999,8 @@ function findPositionForTime(
 // ======================================================
 
 export default function TextsScreen({ navigation }: any) {
+  const AsyncStorage = React.useMemo(() => createAccountStorage(), []);
+
   const [texts, setTexts] =
     useState<SavedText[]>([]);
 
@@ -2645,7 +2647,7 @@ export default function TextsScreen({ navigation }: any) {
             ]);
 
             if (removed?.sourceType === 'universal_video' && removed.universalVideoKey) {
-              await removeUniversalVideoPayload(removed.universalVideoKey).catch(error => {
+              await removeUniversalVideoPayload(removed.universalVideoKey, AsyncStorage).catch(error => {
                 console.log('[Lexify] Video temizleme hatası:', error);
               });
             }
@@ -2681,7 +2683,7 @@ export default function TextsScreen({ navigation }: any) {
         if (!item.universalVideoKey) {
           throw new Error('Video kayit anahtari bulunamadi.');
         }
-        const videoData = await loadUniversalVideo(item.universalVideoKey);
+        const videoData = await loadUniversalVideo(item.universalVideoKey, AsyncStorage);
         stopNaturalAudio();
         setVideoAdvancingSafe(false);
         setYtPlayPropSafe(false);

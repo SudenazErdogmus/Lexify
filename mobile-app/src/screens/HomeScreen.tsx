@@ -19,12 +19,14 @@ import {
   ActivityIndicator,
 } from 'react-native';
 
+import { useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { clearAccountSession } from '../utils/accountStorage';
 
 import LexifyAlertModal, {
   LexifyAlertVariant,
@@ -74,6 +76,7 @@ export default function HomeScreen({
   route,
   navigation,
   onLogout,
+  onAccountWorkChange,
 }: any) {
 
   const [activeTab, setActiveTab] =
@@ -111,8 +114,14 @@ export default function HomeScreen({
   const isBusy =
     isReadingPhoto || isAnalyzingVideo;
 
-  const username =
-    route?.params?.username || 'ladypadme';
+  const [username, setUsername] = useState('Kullanıcı');
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    AsyncStorage.getItem('username').then(value => {
+      if (active) setUsername(value || 'Kullanıcı');
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []));
 
 
   // ====================================================
@@ -676,6 +685,7 @@ export default function HomeScreen({
     }
 
     uploadLockRef.current = true;
+    onAccountWorkChange?.(true);
 
     setIsAnalyzingVideo(true);
 
@@ -756,6 +766,7 @@ export default function HomeScreen({
     } finally {
 
       uploadLockRef.current = false;
+      onAccountWorkChange?.(false);
 
       setIsAnalyzingVideo(false);
 
@@ -908,6 +919,7 @@ export default function HomeScreen({
     // --------------------------------------------------
 
     uploadLockRef.current = true;
+    onAccountWorkChange?.(true);
 
     const selectedPhotos = [...photos];
 
@@ -1022,6 +1034,7 @@ export default function HomeScreen({
     } finally {
 
       uploadLockRef.current = false;
+      onAccountWorkChange?.(false);
 
       setIsReadingPhoto(false);
 
@@ -1065,9 +1078,7 @@ export default function HomeScreen({
             return;
           }
 
-          await AsyncStorage.removeItem(
-            'userToken'
-          );
+          await clearAccountSession();
 
           navigation.replace('Welcome');
 

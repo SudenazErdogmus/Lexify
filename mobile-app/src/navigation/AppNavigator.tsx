@@ -21,6 +21,7 @@ import { BlurView } from 'expo-blur';
 import * as Notifications from 'expo-notifications';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAccountStorage, clearAccountSession, syncAccountLibrary } from '../utils/accountStorage';
 
 import {
   View,
@@ -30,6 +31,8 @@ import {
   TouchableOpacity,
   StyleSheet,
   Platform,
+  Alert,
+  SafeAreaView,
 } from 'react-native';
 
 import WelcomeScreen from '../screens/WelcomeScreen';
@@ -42,9 +45,9 @@ import DailyRecordsScreen from '../screens/DailyRecordsScreen';
 import FlashcardsScreen from '../screens/FlashcardsScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import TextsScreen from '../screens/TextsScreen';
-
-// Yeni bağımsız Universal Video ekranı.
 import UniversalVideoScreen from '../screens/UniversalVideoScreen';
+
+import AdminDashboardScreen from '../screens/AdminDashboardScreen';
 
 
 const API_URL = 'http://192.168.1.107:8000';
@@ -62,10 +65,18 @@ Notifications.setNotificationHandler({
 
 
 const Stack = createNativeStackNavigator();
+
 const Tab = createBottomTabNavigator();
 
 
+// ======================================================
+// MAIN TABS
+// ======================================================
+
 function MainTabs({ navigation }: any) {
+  const AsyncStorage = React.useMemo(() => createAccountStorage(), []);
+  const accountWorkRef = useRef(false);
+  const loggingOutRef = useRef(false);
 
   const isPracticeActiveRef = useRef(false);
 
@@ -83,9 +94,90 @@ function MainTabs({ navigation }: any) {
   const [inAppBanner, setInAppBanner] =
     useState<string | null>(null);
 
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  const [roleError, setRoleError] = useState(false);
+  const [roleRetry, setRoleRetry] = useState(0);
+  const [adminIdentity, setAdminIdentity] = useState({ username: "", email: "" });
+
+
+  // ====================================================
+  // ADMIN YETKI KONTROLU
+  // ====================================================
 
   useEffect(() => {
 
+    let mounted = true;
+
+    const controller = new AbortController();
+
+    const timeout = setTimeout(
+      () => controller.abort(),
+      10000
+    );
+
+    const checkAdmin = async () => {
+
+      try {
+
+        const token =
+          await AsyncStorage.getItem(
+            'userToken'
+          );
+
+        if (!token) { if (mounted) setRoleError(true); return; }
+
+        const response = await fetch(
+          `${API_URL}/api/admin-panel/access/`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+            signal: controller.signal,
+          }
+        );
+
+        if (response.status === 403) {
+          try { await syncAccountLibrary(); }
+          catch (error) { if (mounted) Alert.alert('Kütüphane senkronizasyonu', error instanceof Error ? error.message : 'Sunucuya aktarım tamamlanamadı. Yerel kayıtlar korunuyor.'); }
+          if (mounted) setIsAdmin(false);
+          return;
+        }
+        if (!response.ok) throw new Error('Yetki kontrolü başarısız.');
+        const data = await response.json();
+        if (mounted) {
+          setAdminIdentity({ username: String(data.username || ''), email: String(data.email || '') });
+          setIsAdmin(data.is_admin === true);
+        }
+
+      } catch {
+
+        if (mounted) {
+          setRoleError(true);
+        }
+
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+
+    void checkAdmin();
+
+    return () => {
+      mounted = false;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+
+  }, [roleRetry]);
+
+
+  // ====================================================
+  // MEVCUT BILDIRIM SISTEMI
+  // ====================================================
+
+  useEffect(() => {
+
+    if (isAdmin !== false) return;
     Notifications.requestPermissionsAsync()
       .catch(() => {});
 
@@ -102,11 +194,13 @@ function MainTabs({ navigation }: any) {
 
     return () => sub.remove();
 
-  }, []);
+  }, [isAdmin]);
 
 
   useEffect(() => {
 
+    if (isAdmin !== false) return;
+    let active = true;
     const pollCompletion = setInterval(
       async () => {
 
@@ -117,7 +211,7 @@ function MainTabs({ navigation }: any) {
               'lexifyGeneratingExtraSet'
             );
 
-          if (isGeneratingFlag !== 'true') {
+          if (!active || loggingOutRef.current || isGeneratingFlag !== 'true') {
             return;
           }
 
@@ -151,6 +245,7 @@ function MainTabs({ navigation }: any) {
               'false'
             );
 
+            if (!active || loggingOutRef.current) return;
             const msg =
               data.ready_notification.message ||
               'Ekstra flashcard setin hazır!';
@@ -167,40 +262,64 @@ function MainTabs({ navigation }: any) {
               },
               trigger: null,
             }).catch(() => {});
-
           }
 
         } catch {
-
           // Sessiz yoksay.
-
         }
 
       },
       3000
     );
 
-    return () =>
+    return () => {
+      active = false;
       clearInterval(pollCompletion);
+    };
 
-  }, []);
+  }, [isAdmin]);
 
+
+  // ====================================================
+  // OTURUM VE NAVIGASYON
+  // ====================================================
 
   const handleLogout = async () => {
 
+    if (accountWorkRef.current) {
+      throw new Error('Devam eden analiz tamamlanmadan çıkış yapılamaz.');
+    }
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    try {
+      if (isAdmin === false) {
+        try { await syncAccountLibrary(); }
+        catch (error) {
+          const proceed = await new Promise<boolean>(resolve => Alert.alert(
+            'Sunucuya aktarım tamamlanamadı',
+            (error instanceof Error ? error.message : 'Bağlantı hatası.') + ' Cihazdaki kayıtlar silinmeyecek. Yine de çıkmak ister misin?',
+            [{ text: 'Vazgeç', style: 'cancel', onPress: () => resolve(false) }, { text: 'Çıkış Yap', onPress: () => resolve(true) }],
+            { cancelable: false }
+          ));
+          if (!proceed) { loggingOutRef.current = false; return; }
+        }
+      }
+      await clearAccountSession();
+      await Notifications.dismissAllNotificationsAsync().catch(() => {});
+    } catch (error) {
+      loggingOutRef.current = false;
+      throw error;
+    }
+
     isPracticeActiveRef.current = false;
-
-    await AsyncStorage.clear();
-
+    setIsAdmin(false);
+    setInAppBanner(null);
     navigation.reset({
       index: 0,
       routes: [
-        {
-          name: 'Welcome',
-        },
+        { name: 'Welcome' },
       ],
     });
-
   };
 
 
@@ -227,11 +346,8 @@ function MainTabs({ navigation }: any) {
           tabNav,
           target: route.name,
         });
-
       }
-
     },
-
   });
 
 
@@ -241,25 +357,61 @@ function MainTabs({ navigation }: any) {
 
       isPracticeActiveRef.current = false;
 
-      const {
-        tabNav,
-        target,
-      } = pendingLeave;
+      const { tabNav, target } =
+        pendingLeave;
 
       setPendingLeave(null);
 
       if (abandonPracticeRef.current) {
-
         await abandonPracticeRef.current();
-
       }
 
       tabNav.navigate(target);
-
     }
-
   };
 
+
+  const requestLogout = () => {
+    Alert.alert('Çıkış Yap', 'Oturum kapatılsın mı? Kayıtların silinmez.', [
+      { text: 'Vazgeç', style: 'cancel' },
+      { text: 'Çıkış Yap', style: 'destructive', onPress: () => { void handleLogout().catch(() => Alert.alert('Hata', 'Oturum kapatılamadı.')); } },
+    ]);
+  };
+
+  if (isAdmin === null) {
+    return <SafeAreaView style={{ flex: 1, backgroundColor: '#130B29', alignItems: 'center', justifyContent: 'center', padding: 24, gap: 18 }}>
+      {roleError ? <>
+        <Text style={{ color: '#FDF4FF', textAlign: 'center' }}>Oturum yetkisi doğrulanamadı.</Text>
+        <TouchableOpacity onPress={() => { setRoleError(false); setRoleRetry(v => v + 1); }}><Text style={{ color: '#FEF08A' }}>Tekrar Dene</Text></TouchableOpacity>
+        <TouchableOpacity onPress={requestLogout}><Text style={{ color: '#FDA4AF' }}>Çıkış Yap</Text></TouchableOpacity>
+      </> : <ActivityIndicator size="large" color="#FEF08A" />}
+    </SafeAreaView>;
+  }
+
+  if (isAdmin) {
+    return <Tab.Navigator key="admin" initialRouteName="AdminDashboard" screenOptions={{
+      headerShown: false,
+      tabBarStyle: { backgroundColor: '#130B29', height: 64, paddingTop: 6, paddingBottom: 8 },
+      tabBarActiveTintColor: '#FEF08A', tabBarInactiveTintColor: '#94A3B8',
+    }}>
+      <Tab.Screen name="AdminDashboard" component={AdminDashboardScreen} options={{ tabBarLabel: 'Yönetim', tabBarIcon: ({color,size}) => <Ionicons name="shield-checkmark-outline" color={color} size={size} /> }} />
+      <Tab.Screen name="Home" options={{ tabBarLabel: 'Hesabım', tabBarIcon: ({color,size}) => <Ionicons name="person-circle-outline" color={color} size={size} /> }}>
+        {() => <SafeAreaView style={{ flex: 1, backgroundColor: '#130B29', padding: 24, paddingTop: 48 }}>
+          <Text style={{ color: '#FDF4FF', fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 24 }}>Yönetici Hesabım</Text>
+          <View style={{ backgroundColor: '#302047', padding: 22, borderRadius: 22, gap: 12 }}>
+            <Ionicons name="shield-checkmark" size={40} color="#FEF08A" />
+            <Text style={{ color: '#FEF08A', fontWeight: 'bold', fontSize: 18 }}>Yönetici</Text>
+            <Text style={{ color: '#FDF4FF', fontSize: 17 }}>{adminIdentity.username}</Text>
+            <Text style={{ color: '#C4B5FD' }}>{adminIdentity.email}</Text>
+            <Text style={{ color: '#C4B5FD' }}>Yönetim erişimi doğrulandı.</Text>
+          </View>
+          <TouchableOpacity onPress={requestLogout} style={{ marginTop: 24, backgroundColor: '#42203D', padding: 16, borderRadius: 16, flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
+            <Ionicons name="log-out-outline" size={21} color="#FDA4AF" /><Text style={{ color: '#FDA4AF', fontWeight: 'bold' }}>Çıkış Yap</Text>
+          </TouchableOpacity>
+        </SafeAreaView>}
+      </Tab.Screen>
+    </Tab.Navigator>;
+  }
 
   return (
     <>
@@ -273,7 +425,6 @@ function MainTabs({ navigation }: any) {
           tabNavRef.current = tabNav;
 
           return {};
-
         }}
 
         screenOptions={({ route }) => ({
@@ -281,21 +432,16 @@ function MainTabs({ navigation }: any) {
           headerShown: false,
 
           tabBarStyle: {
-
             backgroundColor: '#130B29',
-
             borderTopWidth: 1,
-
             borderTopColor:
               'rgba(254, 240, 138, 0.12)',
-
             paddingBottom: 8,
-
             paddingTop: 6,
-
             height: 64,
-
           },
+
+
 
           tabBarActiveTintColor:
             '#FEF08A',
@@ -349,6 +495,16 @@ function MainTabs({ navigation }: any) {
                 ? 'document-text'
                 : 'document-text-outline';
 
+            } else if (
+              route.name === 'AdminDashboard'
+            ) {
+
+              iconName = focused
+                ? 'shield-checkmark'
+                : 'shield-checkmark-outline';
+
+            } else {
+              iconName = 'ellipse-outline';
             }
 
             return (
@@ -358,11 +514,8 @@ function MainTabs({ navigation }: any) {
                 color={color}
               />
             );
-
           },
-
         })}
-
       >
 
         <Tab.Screen
@@ -375,6 +528,7 @@ function MainTabs({ navigation }: any) {
           {(props) => (
             <HomeScreen
               {...props}
+              onAccountWorkChange={(busy: boolean) => { accountWorkRef.current = busy; }}
               onLogout={handleLogout}
             />
           )}
@@ -407,11 +561,8 @@ function MainTabs({ navigation }: any) {
             tabBarLabel: 'Kartlar',
           }}
         >
-
           {(props) => (
-
             <FlashcardsScreen
-
               {...props}
 
               onPracticeStateChange={(
@@ -420,7 +571,6 @@ function MainTabs({ navigation }: any) {
 
                 isPracticeActiveRef.current =
                   active;
-
               }}
 
               registerAbandonHandler={(
@@ -429,13 +579,9 @@ function MainTabs({ navigation }: any) {
 
                 abandonPracticeRef.current =
                   fn;
-
               }}
-
             />
-
           )}
-
         </Tab.Screen>
 
 
@@ -446,29 +592,24 @@ function MainTabs({ navigation }: any) {
           }}
           listeners={guardTabPress}
         >
-
           {(props) => (
-
             <ProfileScreen
               {...props}
               onLogout={handleLogout}
             />
-
           )}
-
         </Tab.Screen>
+
 
       </Tab.Navigator>
 
 
-      {/* EKSTRA FLASHCARD SETİ BİLDİRİMİ */}
+      {/* EKSTRA FLASHCARD SETI BILDIRIMI */}
 
       {inAppBanner ? (
 
         <TouchableOpacity
-
           style={styles.topBanner}
-
           activeOpacity={0.9}
 
           onPress={() => {
@@ -478,19 +619,15 @@ function MainTabs({ navigation }: any) {
             tabNavRef.current?.navigate(
               'Flashcards'
             );
-
           }}
-
         >
 
           <View style={styles.bannerIconWrap}>
-
             <Ionicons
               name="notifications"
               size={18}
               color="#1E1B4B"
             />
-
           </View>
 
           <View style={{ flex: 1 }}>
@@ -506,26 +643,21 @@ function MainTabs({ navigation }: any) {
           </View>
 
           <TouchableOpacity
-
             onPress={() =>
               setInAppBanner(null)
             }
-
             hitSlop={{
               top: 8,
               bottom: 8,
               left: 8,
               right: 8,
             }}
-
           >
-
             <Ionicons
               name="close"
               size={18}
               color="#C4B5FD"
             />
-
           </TouchableOpacity>
 
         </TouchableOpacity>
@@ -533,42 +665,31 @@ function MainTabs({ navigation }: any) {
       ) : null}
 
 
-      {/* FLASHCARD OTURUMUNDAN ÇIKIŞ UYARISI */}
+      {/* FLASHCARD OTURUMUNDAN CIKIS UYARISI */}
 
       <Modal
-
         visible={!!pendingLeave}
-
         transparent
-
         animationType="fade"
-
         onRequestClose={() =>
           setPendingLeave(null)
         }
-
       >
 
         <View style={styles.modalBackdrop}>
 
           <BlurView
-
             intensity={60}
-
             tint="dark"
-
             style={styles.modalCard}
-
           >
 
             <View style={styles.modalIconCircle}>
-
               <Ionicons
                 name="warning-outline"
                 size={28}
                 color="#FEF08A"
               />
-
             </View>
 
             <Text style={styles.modalTitle}>
@@ -576,44 +697,34 @@ function MainTabs({ navigation }: any) {
             </Text>
 
             <Text style={styles.modalMessage}>
-              Çıkarsan bu oturum kapanır ama setin ertesi gün yenilenene kadar listede kalır; istediğin zaman tekrar çözebilirsin.
+              Çıkarsan bu oturum kapanır ama
+              setin ertesi gün yenilenene kadar
+              listede kalır; istediğin zaman
+              tekrar çözebilirsin.
             </Text>
 
             <View style={styles.modalActions}>
 
               <TouchableOpacity
-
                 style={styles.cancelBtn}
-
                 onPress={() =>
                   setPendingLeave(null)
                 }
-
                 activeOpacity={0.85}
-
               >
-
                 <Text style={styles.cancelBtnText}>
                   Devam Et
                 </Text>
-
               </TouchableOpacity>
 
-
               <TouchableOpacity
-
                 style={styles.confirmBtn}
-
                 onPress={confirmLeavePractice}
-
                 activeOpacity={0.85}
-
               >
-
                 <Text style={styles.confirmBtnText}>
                   Çık
                 </Text>
-
               </TouchableOpacity>
 
             </View>
@@ -626,7 +737,6 @@ function MainTabs({ navigation }: any) {
 
     </>
   );
-
 }
 
 
@@ -665,12 +775,24 @@ export default function AppNavigator() {
 
         } else if (token) {
 
-          setInitialRoute('LevelSelection');
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          try {
+            const response = await fetch(`${API_URL}/api/admin-panel/access/`, {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: controller.signal,
+            });
+            const data = response.ok ? await response.json() : null;
+            setInitialRoute(data?.is_admin === true ? 'MainApp' : 'LevelSelection');
+          } catch {
+            setInitialRoute('LevelSelection');
+          } finally {
+            clearTimeout(timer);
+          }
 
         } else {
 
           setInitialRoute('Welcome');
-
         }
 
       } catch (e) {
@@ -683,12 +805,10 @@ export default function AppNavigator() {
       } finally {
 
         setIsLoading(false);
-
       }
-
     };
 
-    checkAuthAndLevel();
+    void checkAuthAndLevel();
 
   }, []);
 
@@ -696,25 +816,18 @@ export default function AppNavigator() {
   if (isLoading) {
 
     return (
-
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: '#130B29',
-          justifyContent: 'center',
-          alignItems: 'center',
-        }}
-      >
-
+      <View style={{
+        flex: 1,
+        backgroundColor: '#130B29',
+        justifyContent: 'center',
+        alignItems: 'center',
+      }}>
         <ActivityIndicator
           size="large"
           color="#FEF08A"
         />
-
       </View>
-
     );
-
   }
 
 
@@ -723,13 +836,10 @@ export default function AppNavigator() {
     <NavigationContainer>
 
       <Stack.Navigator
-
         initialRouteName={initialRoute}
-
         screenOptions={{
           headerShown: false,
         }}
-
       >
 
         <Stack.Screen
@@ -762,9 +872,6 @@ export default function AppNavigator() {
           component={ResultScreen}
         />
 
-
-        {/* YENİ BAĞIMSIZ UNIVERSAL VIDEO EKRANI */}
-
         <Stack.Screen
           name="UniversalVideo"
           component={UniversalVideoScreen}
@@ -773,35 +880,28 @@ export default function AppNavigator() {
       </Stack.Navigator>
 
     </NavigationContainer>
-
   );
-
 }
 
 
 // ======================================================
-// STİLLER
+// MEVCUT TASARIM STILLERI
 // ======================================================
 
 const styles = StyleSheet.create({
 
   topBanner: {
     position: 'absolute',
-
     top: Platform.OS === 'android'
-      ? 42
-      : 52,
-
+      ? 42 : 52,
     left: 16,
     right: 16,
     zIndex: 99,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-
     backgroundColor:
       'rgba(28, 14, 52, 0.96)',
-
     borderRadius: 18,
     padding: 14,
     borderWidth: 1.5,
@@ -831,10 +931,8 @@ const styles = StyleSheet.create({
 
   modalBackdrop: {
     flex: 1,
-
     backgroundColor:
       'rgba(12, 5, 24, 0.72)',
-
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 28,
@@ -842,18 +940,14 @@ const styles = StyleSheet.create({
 
   modalCard: {
     width: '100%',
-
     backgroundColor:
       'rgba(30, 15, 55, 0.94)',
-
     borderRadius: 24,
     padding: 24,
     alignItems: 'center',
     borderWidth: 1.5,
-
     borderColor:
       'rgba(254, 240, 138, 0.35)',
-
     overflow: 'hidden',
   },
 
@@ -861,15 +955,11 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-
     backgroundColor:
       'rgba(254, 240, 138, 0.14)',
-
     borderWidth: 1,
-
     borderColor:
       'rgba(254, 240, 138, 0.35)',
-
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
@@ -913,15 +1003,11 @@ const styles = StyleSheet.create({
 
   confirmBtn: {
     flex: 1,
-
     backgroundColor:
       'rgba(244, 63, 94, 0.22)',
-
     borderWidth: 1,
-
     borderColor:
       'rgba(253, 164, 175, 0.45)',
-
     paddingVertical: 13,
     borderRadius: 14,
     alignItems: 'center',

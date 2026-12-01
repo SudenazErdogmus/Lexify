@@ -7,7 +7,6 @@ from . import views as existing_views
 from .views import (
     CustomTokenObtainPairView,
     GoogleAuthView,
-    CurrentUserProfileView,
     UserViewSet,
     MediaSourceViewSet,
     ContextualWordViewSet,
@@ -28,6 +27,11 @@ from .views import (
 from .reader_views import (
     PhotoOCRView,
     ReaderTimingsView,
+)
+
+from .account_views import (
+    ChangePasswordView,
+    SecureCurrentUserProfileView,
 )
 
 
@@ -67,6 +71,30 @@ router.register(
 
 
 urlpatterns = [
+
+    # ==================================================
+    # LEXIFY CUSTOM ADMIN PANEL
+    # ==================================================
+
+    path(
+        'admin-panel/',
+        include('api.admin_views'),
+    ),
+
+    # ==================================================
+    # HESAP GUVENLIGI
+    # ==================================================
+
+    path(
+        'account/change-password/',
+        ChangePasswordView.as_view(),
+        name='account_change_password',
+    ),
+
+    # ==================================================
+    # MEVCUT API
+    # ==================================================
+
     path(
         '',
         include(router.urls),
@@ -98,7 +126,7 @@ urlpatterns = [
 
     path(
         'me/',
-        CurrentUserProfileView.as_view(),
+        SecureCurrentUserProfileView.as_view(),
         name='current_user_profile',
     ),
 
@@ -120,35 +148,42 @@ urlpatterns = [
         name='batch_context_translate',
     ),
 
-    # Fotoğraftan İngilizce metin çıkarma
+    # ==================================================
+    # OCR
+    # ==================================================
+
     path(
         'ocr/extract/',
         PhotoOCRView.as_view(),
         name='photo_ocr_extract',
     ),
 
-    # Mevcut doğal seslendirme ve YouTube ses kesitleri
+    # ==================================================
+    # DOGAL SESLENDIRME VE KELIME SENKRONIZASYONU
+    # ==================================================
+
     path(
         'audio/speak/',
         TTSAudioView.as_view(),
         name='audio_speak',
     ),
 
-    # Mevcut TTS zaman damgası endpoint'i
     path(
         'audio/timings/',
         TTSTimingsView.as_view(),
         name='audio_timings',
     ),
 
-    # Metin okuyucu için gerçek kelime zaman damgaları
     path(
         'audio/reader-timings/',
         ReaderTimingsView.as_view(),
         name='reader_timings',
     ),
 
-    # SM-2 Pratik ve Sesli Dikte
+    # ==================================================
+    # SM-2 PRATIK VE SESLI DIKTE
+    # ==================================================
+
     path(
         'practice/deck/',
         PracticeDeckView.as_view(),
@@ -181,11 +216,38 @@ urlpatterns = [
 
     # ==================================================
     # UNIVERSAL VIDEO
-    # Mevcut YouTube sisteminden bağımsız API
     # ==================================================
 
     path(
         'universal-video/',
         include('api.universal_video_urls'),
+    ),
+]
+
+from .weekly_admin_views import WeeklyAdminReportView
+
+urlpatterns += [
+    path(
+        'admin-panel/weekly/',
+        WeeklyAdminReportView.as_view(),
+        name='admin-weekly-report',
+    ),
+]
+
+from .library_views import (
+    PersonalLibraryView,
+    AdminLibraryContentsView,
+)
+
+urlpatterns += [
+    path(
+        'library/',
+        PersonalLibraryView.as_view(),
+        name='personal-library',
+    ),
+    path(
+        'admin-panel/library-contents/',
+        AdminLibraryContentsView.as_view(),
+        name='admin-library-contents',
     ),
 ]

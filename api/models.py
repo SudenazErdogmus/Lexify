@@ -818,3 +818,16 @@ class GlobalVideoAnalysis(models.Model):
             f"{self.transcription_version} - "
             f"{self.hit_count} hits"
         )
+
+
+class PersonalLibrary(models.Model):
+    """Account-owned library snapshot; separate from shared analysis caches."""
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='personal_library',
+    )
+    records = models.JSONField(default=dict)
+    revision = models.PositiveBigIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)

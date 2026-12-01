@@ -22,7 +22,7 @@ import {
   normalizeVocabularyPhrase,
   splitVideoSentences,
 } from '../utils/universalVideoPlayer';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAccountStorage } from '../utils/accountStorage';
 import WordLookupModal from '../components/WordLookupModal';
 import LexifyAlertModal, { LexifyAlertVariant } from '../components/LexifyAlertModal';
 import {
@@ -211,6 +211,8 @@ function getUniversalContextClip(item: WordItem, videoData: UniversalVideoData) 
 }
 
 export default function ResultScreen({ route, navigation }: any) {
+  const AsyncStorage = React.useMemo(() => createAccountStorage(), []);
+
   const { contentType, content, videoData: routeVideoData } = route?.params || {};
   const isUniversalVideo = contentType === 'universal_video';
   const videoData = isUniversalVideo ? routeVideoData as UniversalVideoData | undefined : undefined;

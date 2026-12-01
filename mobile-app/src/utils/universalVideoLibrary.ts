@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAccountStorage } from './accountStorage';
 
 import type {
   UniversalVideoData,
@@ -8,6 +8,12 @@ const TEXTS_STORAGE_KEY = 'savedTexts';
 
 const VIDEO_STORAGE_PREFIX =
   'lexify_universal_video_v1_';
+
+const CHUNK_SIZE = 100000;
+
+type AccountStorage = ReturnType<
+  typeof createAccountStorage
+>;
 
 export interface SavedUniversalVideo {
   id: string;
@@ -24,197 +30,88 @@ export interface SavedUniversalVideo {
 function createVideoId(): string {
   return (
     `universal-${Date.now()}-` +
-    Math.random().toString(36).slice(2, 10)
+    Math.random()
+      .toString(36)
+      .slice(2, 10)
   );
 }
 
-async function readSavedTexts(): Promise<any[]> {
-  const raw = await AsyncStorage.getItem(
+async function readSavedTexts(
+  storage: AccountStorage
+): Promise<any[]> {
+  const raw = await storage.getItem(
     TEXTS_STORAGE_KEY
   );
 
-  if (!raw) return [];
+  if (!raw) {
+    return [];
+  }
 
-  const parsed = JSON.parse(raw);
+  const data = JSON.parse(raw);
 
-  if (!Array.isArray(parsed)) {
+  if (!Array.isArray(data)) {
     throw new Error(
-      'Mevcut kütüphane verileri okunamadı. Hiçbir kayıt değiştirilmedi.'
+      'Kayıtlı metinler okunamadı.'
     );
   }
 
-  return parsed;
+  return data;
 }
 
-export async function saveUniversalVideo(
-  videoData: UniversalVideoData,
-  title: string
-): Promise<SavedUniversalVideo> {
-
+async function removePayload(
+  storage: AccountStorage,
+  storageKey: string
+): Promise<void> {
   if (
-    !videoData.video_url ||
-    !Array.isArray(videoData.segments)
+    !storageKey ||
+    !storageKey.startsWith(
+      VIDEO_STORAGE_PREFIX
+    )
   ) {
-    throw new Error(
-      'Kaydedilecek video bilgileri eksik.'
-    );
+    return;
   }
 
-  const sourceUrl =
-    videoData.source_url ||
-    videoData.video_url;
+  const keys = await storage.getAllKeys();
 
-  const currentTexts =
-    await readSavedTexts();
-
-  const existing = currentTexts.find(
-    item =>
-      item.sourceType === 'universal_video' &&
-      item.sourceUrl === sourceUrl
+  const matchingKeys = keys.filter(
+    key =>
+      key === storageKey ||
+      key.startsWith(`${storageKey}_`)
   );
 
-  const id =
-    existing?.id ||
-    createVideoId();
-
-  const storageKey =
-    VIDEO_STORAGE_PREFIX +
-    id +
-    '-' +
-    Date.now();
-
-  const serialized =
-    JSON.stringify(videoData);
-
-  // Uzun video verilerini küçük parçalara ayır.
-  // Android'deki tek kayıt boyutu sınırına
-  // takılma riskini azaltır.
-
-  const chunkSize = 100000;
-
-  const chunks: [string, string][] = [];
-
-  for (
-    let offset = 0;
-    offset < serialized.length;
-    offset += chunkSize
-  ) {
-    chunks.push([
-      `${storageKey}_${chunks.length}`,
-      serialized.slice(
-        offset,
-        offset + chunkSize
-      ),
-    ]);
+  if (matchingKeys.length > 0) {
+    await storage.multiRemove(matchingKeys);
   }
-
-  const newItem: SavedUniversalVideo = {
-    id,
-
-    title:
-      existing?.title ||
-      title ||
-      'Universal Video',
-
-    content:
-      videoData.ham_metin || '',
-
-    type: 'link',
-
-    date:
-      existing?.date ||
-      new Date().toLocaleDateString('tr-TR'),
-
-    videoId: null,
-
-    sourceType: 'universal_video',
-
-    sourceUrl,
-
-    universalVideoKey: storageKey,
-  };
-
-  try {
-    await AsyncStorage.multiSet([
-      ...chunks,
-
-      [
-        storageKey,
-        JSON.stringify({
-          chunkCount: chunks.length,
-        }),
-      ],
-    ]);
-
-    const latestTexts =
-      await readSavedTexts();
-
-    const updated = [
-      newItem,
-
-      ...latestTexts.filter(
-        item => item.id !== id
-      ),
-    ];
-
-    await AsyncStorage.setItem(
-      TEXTS_STORAGE_KEY,
-      JSON.stringify(updated)
-    );
-
-  } catch (error) {
-
-    await AsyncStorage.multiRemove([
-      storageKey,
-
-      ...chunks.map(
-        ([key]) => key
-      ),
-    ]).catch(() => {});
-
-    throw error;
-  }
-
-  if (
-    existing?.universalVideoKey &&
-    existing.universalVideoKey !== storageKey
-  ) {
-    await removeUniversalVideoPayload(
-      existing.universalVideoKey
-    ).catch(() => {});
-  }
-
-  return newItem;
 }
 
-export async function loadUniversalVideo(
+async function loadPayload(
+  storage: AccountStorage,
   storageKey: string
 ): Promise<UniversalVideoData> {
-
   if (
+    !storageKey ||
     !storageKey.startsWith(
       VIDEO_STORAGE_PREFIX
     )
   ) {
     throw new Error(
-      'Video kayıt anahtarı geçersiz.'
+      'Geçersiz video kayıt anahtarı.'
     );
   }
 
-  const raw = await AsyncStorage.getItem(
+  const rawManifest = await storage.getItem(
     storageKey
   );
 
-  if (!raw) {
+  if (!rawManifest) {
     throw new Error(
-      'Kayıtlı video bilgisi bulunamadı.'
+      'Kayıtlı video bulunamadı.'
     );
   }
 
-  const manifest = JSON.parse(raw);
+  const manifest = JSON.parse(rawManifest);
 
-  const chunkCount =
-    Number(manifest.chunkCount);
+  const chunkCount = manifest.chunkCount;
 
   if (
     !Number.isInteger(chunkCount) ||
@@ -226,93 +123,236 @@ export async function loadUniversalVideo(
     );
   }
 
-  const keys = Array.from(
+  const chunkKeys = Array.from(
     { length: chunkCount },
-    (_, index) =>
-      `${storageKey}_${index}`
+    (_, index) => `${storageKey}_${index}`
   );
 
-  const stored =
-    await AsyncStorage.multiGet(keys);
+  const entries = await storage.multiGet(
+    chunkKeys
+  );
 
-  const pieces = new Map(stored);
+  const chunks = new Map(entries);
 
-  const serialized = keys.map(key => {
+  const serialized = chunkKeys
+    .map(key => {
+      const value = chunks.get(key);
 
-    const value = pieces.get(key);
+      if (
+        value === null ||
+        value === undefined
+      ) {
+        throw new Error(
+          'Video kaydının bir bölümü eksik.'
+        );
+      }
 
-    if (typeof value !== 'string') {
-      throw new Error(
-        'Video kaydının bir bölümü eksik.'
-      );
-    }
-
-    return value;
-
-  }).join('');
+      return value;
+    })
+    .join('');
 
   const data = JSON.parse(
     serialized
   ) as UniversalVideoData;
 
   if (
+    !data ||
     !data.video_url ||
     !Array.isArray(data.segments)
   ) {
     throw new Error(
-      'Kayıtlı video verisi geçersiz.'
+      'Video verisi okunamadı.'
     );
   }
 
   return data;
 }
 
-export async function removeUniversalVideoPayload(
-  storageKey: string
-): Promise<void> {
-
+export async function saveUniversalVideo(
+  data: UniversalVideoData,
+  title?: string,
+  storage: AccountStorage =
+    createAccountStorage()
+): Promise<SavedUniversalVideo> {
   if (
-    !storageKey.startsWith(
-      VIDEO_STORAGE_PREFIX
-    )
+    !data ||
+    !data.video_url ||
+    !Array.isArray(data.segments)
   ) {
-    return;
+    throw new Error(
+      'Geçersiz video analiz verisi.'
+    );
   }
 
-  const allKeys =
-    await AsyncStorage.getAllKeys();
+  const sourceUrl =
+    data.source_url ||
+    data.video_url;
 
-  const keys = allKeys.filter(
-    key =>
-      key === storageKey ||
-      key.startsWith(`${storageKey}_`)
+  const currentTexts =
+    await readSavedTexts(storage);
+
+  const existing = currentTexts.find(
+    item =>
+      item.sourceType ===
+        'universal_video' &&
+      item.sourceUrl === sourceUrl
   );
 
-  if (keys.length > 0) {
-    await AsyncStorage.multiRemove(keys);
+  const id =
+    existing?.id || createVideoId();
+
+  const storageKey =
+    VIDEO_STORAGE_PREFIX +
+    id +
+    '-' +
+    Date.now();
+
+  const serialized = JSON.stringify(data);
+
+  const chunks: [string, string][] = [];
+
+  for (
+    let offset = 0;
+    offset < serialized.length;
+    offset += CHUNK_SIZE
+  ) {
+    const index = chunks.length;
+
+    chunks.push([
+      `${storageKey}_${index}`,
+      serialized.slice(
+        offset,
+        offset + CHUNK_SIZE
+      ),
+    ]);
   }
+
+  const savedVideo: SavedUniversalVideo = {
+    id,
+
+    title:
+      title?.trim() ||
+      existing?.title ||
+      'Video Analizi',
+
+    content: '',
+
+    type: 'link',
+
+    date: new Date().toISOString(),
+
+    videoId: null,
+
+    sourceType: 'universal_video',
+
+    sourceUrl,
+
+    universalVideoKey: storageKey,
+  };
+
+  const manifest = JSON.stringify({
+    chunkCount: chunks.length,
+  });
+
+  try {
+    await storage.multiSet([
+      ...chunks,
+      [storageKey, manifest],
+    ]);
+
+    const latestTexts =
+      await readSavedTexts(storage);
+
+    const updatedTexts = [
+      savedVideo,
+      ...latestTexts.filter(
+        item => item.id !== id
+      ),
+    ];
+
+    await storage.setItem(
+      TEXTS_STORAGE_KEY,
+      JSON.stringify(updatedTexts)
+    );
+
+  } catch (error) {
+    await storage
+      .multiRemove([
+        ...chunks.map(
+          ([key]) => key
+        ),
+        storageKey,
+      ])
+      .catch(() => {});
+
+    throw error;
+  }
+
+  if (
+    existing?.universalVideoKey &&
+    existing.universalVideoKey !==
+      storageKey
+  ) {
+    await removePayload(
+      storage,
+      existing.universalVideoKey
+    ).catch(error => {
+      console.log(
+        '[Lexify] Eski video temizleme hatası:',
+        error
+      );
+    });
+  }
+
+  return savedVideo;
+}
+
+export async function loadUniversalVideo(
+  storageKey: string,
+  storage: AccountStorage =
+    createAccountStorage()
+): Promise<UniversalVideoData> {
+  return loadPayload(
+    storage,
+    storageKey
+  );
+}
+
+export async function removeUniversalVideoPayload(
+  storageKey: string,
+  storage: AccountStorage =
+    createAccountStorage()
+): Promise<void> {
+  await removePayload(
+    storage,
+    storageKey
+  );
 }
 
 export async function findSavedUniversalVideo(
-  sourceUrl: string
+  sourceUrl: string,
+  storage: AccountStorage =
+    createAccountStorage()
 ): Promise<UniversalVideoData | null> {
-
-  const texts =
-    await readSavedTexts();
-
-  const existing = texts.find(
-    item =>
-      item.sourceType === 'universal_video' &&
-      item.sourceUrl === sourceUrl &&
-      item.universalVideoKey
-  );
-
-  if (!existing) return null;
-
   try {
+    const texts = await readSavedTexts(
+      storage
+    );
 
-    return await loadUniversalVideo(
-      existing.universalVideoKey
+    const saved = texts.find(
+      item =>
+        item.sourceType ===
+          'universal_video' &&
+        item.sourceUrl === sourceUrl
+    );
+
+    if (!saved?.universalVideoKey) {
+      return null;
+    }
+
+    return await loadPayload(
+      storage,
+      saved.universalVideoKey
     );
 
   } catch {

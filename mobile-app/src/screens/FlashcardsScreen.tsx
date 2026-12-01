@@ -22,7 +22,7 @@ import { useAudioRecorder, AudioModule, RecordingPresets, setAudioModeAsync } fr
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import * as Speech from 'expo-speech';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createAccountStorage } from '../utils/accountStorage';
 import { useFocusEffect } from '@react-navigation/native';
 
 const API_URL = 'http://192.168.1.107:8000';
@@ -138,6 +138,8 @@ export default function FlashcardsScreen({
   onPracticeStateChange?: (active: boolean) => void;
   registerAbandonHandler?: (fn: () => Promise<void>) => void;
 }) {
+  const AsyncStorage = React.useMemo(() => createAccountStorage(), []);
+
   const [dailySets, setDailySets] = useState<DailyPracticeSet[]>([]);
   const [selectedSetNumber, setSelectedSetNumber] = useState<number>(1);
   const [cards, setCards] = useState<PracticeCardItem[]>([]);
