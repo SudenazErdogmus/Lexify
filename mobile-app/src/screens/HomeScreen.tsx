@@ -32,6 +32,7 @@ import LexifyAlertModal, {
 
 import {
   classifyLexifyLink,
+  resolveLexifyLink,
   probeUniversalVideo,
   analyzeUniversalVideo,
   getUniversalVideoTitle,
@@ -666,7 +667,8 @@ export default function HomeScreen({
   // ====================================================
 
   const handleUniversalVideo = async (
-    videoUrl: string
+    videoUrl: string,
+    alreadyProbed = false
   ) => {
     if (
       uploadLockRef.current ||
@@ -685,16 +687,14 @@ export default function HomeScreen({
 
     try {
 
-      const probe =
-        await probeUniversalVideo(videoUrl);
+      if (!alreadyProbed) {
+        const probe = await probeUniversalVideo(videoUrl);
 
-      if (
-        !probe.basarili ||
-        !probe.accessible
-      ) {
-        throw new Error(
-          'Bu video kaynağına erişilemiyor.'
-        );
+        if (!probe.basarili || !probe.accessible) {
+          throw new Error(
+            'Bu video kaynağına erişilemiyor.'
+          );
+        }
       }
 
       setVideoLoadingMessage(
@@ -771,7 +771,8 @@ export default function HomeScreen({
   // ====================================================
 
   const confirmUniversalVideo = (
-    videoUrl: string
+    videoUrl: string,
+    alreadyProbed = false
   ) => {
     showAlert({
       title: 'Video Analizi',
@@ -789,7 +790,7 @@ export default function HomeScreen({
       cancelText: 'Vazgeç',
 
       onConfirm: () => {
-        void handleUniversalVideo(videoUrl);
+        void handleUniversalVideo(videoUrl, alreadyProbed);
       },
     });
   };
@@ -859,27 +860,54 @@ export default function HomeScreen({
     if (activeTab === 'link') {
 
       const content = inputValue.trim();
-
-      const linkKind =
-        classifyLexifyLink(content);
+      const linkKind = classifyLexifyLink(content);
 
       if (linkKind === 'video') {
-
         confirmUniversalVideo(content);
-
         return;
       }
 
-      // YouTube ve web makaleleri mevcut
-      // ResultScreen sistemini kullanmaya devam eder.
-
-      navigation.navigate(
-        'Result',
-        {
+      if (linkKind === 'youtube') {
+        navigation.navigate('Result', {
           contentType: 'link',
           content,
+        });
+        return;
+      }
+
+      uploadLockRef.current = true;
+      setIsAnalyzingVideo(true);
+      setVideoLoadingMessage('Bağlantı kontrol ediliyor...');
+
+      try {
+        const resolved = await resolveLexifyLink(content);
+
+        if (resolved.kind === 'video') {
+          confirmUniversalVideo(content, true);
+          return;
         }
-      );
+
+        navigation.navigate('Result', {
+          contentType: 'link',
+          content,
+        });
+
+      } catch (error) {
+        showAlert({
+          title: 'Bağlantı Kontrol Edilemedi',
+          message: error instanceof Error
+            ? error.message
+            : 'Bağlantı kontrol edilirken bir hata oluştu.',
+          variant: 'danger',
+          icon: 'link-outline',
+          confirmText: 'Tamam',
+          onConfirm: () => {},
+        });
+      } finally {
+        uploadLockRef.current = false;
+        setIsAnalyzingVideo(false);
+        setVideoLoadingMessage('Video kontrol ediliyor...');
+      }
 
       return;
     }

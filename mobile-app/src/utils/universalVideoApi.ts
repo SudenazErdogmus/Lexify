@@ -9,28 +9,64 @@ import {
   findSavedUniversalVideo,
 } from './universalVideoLibrary';
 
+
 const API_URL = 'http://192.168.1.107:8000';
 
 const UNIVERSAL_API =
   `${API_URL}/api/universal-video`;
+
 
 export type LinkKind =
   | 'youtube'
   | 'video'
   | 'article';
 
+
 interface VideoProbeResult {
+
   basarili: boolean;
+
   accessible?: boolean;
+
   video_url?: string;
+
+  source_url?: string;
+
   source_type?: string;
+
+  provider?: string;
+
+  title?: string;
+
+  resolved_from_web_page?: boolean;
+
+  audio_language_verified?: boolean;
+
+  required_audio_language?: string;
+
+  use_existing_system?: boolean;
+
   hata?: string;
 }
+
+
+export interface LinkResolutionResult {
+
+  kind: LinkKind;
+
+  url: string;
+
+  probe?: VideoProbeResult;
+
+  error?: string;
+}
+
 
 function matchesDomain(
   hostname: string,
   domain: string
 ): boolean {
+
   return (
     hostname === domain ||
     hostname.endsWith(`.${domain}`)
@@ -39,13 +75,15 @@ function matchesDomain(
 
 
 // ======================================================
-// BAĞLANTI TÜRÜ
+// BAGLANTI TURU - HIZLI YEREL KONTROL
 // ======================================================
 
 export function classifyLexifyLink(
   value: string
 ): LinkKind {
+
   try {
+
     const url = new URL(value.trim());
 
     const host = url.hostname
@@ -57,16 +95,28 @@ export function classifyLexifyLink(
       matchesDomain(host, 'youtu.be') ||
       matchesDomain(host, 'youtube-nocookie.com')
     ) {
+
       return 'youtube';
     }
 
+    // Mevcut video yonlendirmeleri korunur.
+
     const videoDomains = [
+
       'vimeo.com',
+
       'miraculous.to',
+
+      'mucizekarakedi.com',
+
       'netflix.com',
+
       'disneyplus.com',
+
       'primevideo.com',
+
       'max.com',
+
       'hulu.com',
     ];
 
@@ -75,27 +125,57 @@ export function classifyLexifyLink(
         matchesDomain(host, domain)
       )
     ) {
+
       return 'video';
     }
 
     if (
-      /\.(mp4|m4v|webm|mov|m3u8)$/i.test(
+      /\.(mp4|m4v|webm|mov|m3u8|mkv)$/i.test(
         url.pathname
       )
     ) {
+
       return 'video';
     }
 
     return 'article';
 
   } catch {
+
     return 'article';
   }
 }
 
 
 // ======================================================
-// DJANGO API BAĞLANTISI
+// API HATA SINIFI
+// ======================================================
+
+class UniversalApiError extends Error {
+
+  status: number;
+
+  payload: any;
+
+  constructor(
+    message: string,
+    status: number,
+    payload: any
+  ) {
+
+    super(message);
+
+    this.name = 'UniversalApiError';
+
+    this.status = status;
+
+    this.payload = payload;
+  }
+}
+
+
+// ======================================================
+// DJANGO API BAGLANTISI
 // ======================================================
 
 async function postUniversal<T>(
@@ -108,6 +188,7 @@ async function postUniversal<T>(
     await AsyncStorage.getItem('userToken');
 
   if (!token) {
+
     throw new Error(
       'Oturumun bulunamadı. Lütfen yeniden giriş yap.'
     );
@@ -126,10 +207,13 @@ async function postUniversal<T>(
     const response = await fetch(
       `${UNIVERSAL_API}/${endpoint}/`,
       {
+
         method: 'POST',
 
         headers: {
+
           'Content-Type': 'application/json',
+
           Authorization: `Bearer ${token}`,
         },
 
@@ -154,8 +238,10 @@ async function postUniversal<T>(
 
     if (response.status === 401) {
 
-      throw new Error(
-        'Oturum süren dolmuş. Lütfen tekrar giriş yap.'
+      throw new UniversalApiError(
+        'Oturum süren dolmuş. Lütfen tekrar giriş yap.',
+        response.status,
+        data
       );
     }
 
@@ -164,10 +250,15 @@ async function postUniversal<T>(
       !data?.basarili
     ) {
 
-      throw new Error(
+      throw new UniversalApiError(
+
         data?.hata ||
         data?.detail ||
-        'Video işlemi tamamlanamadı.'
+        'Video işlemi tamamlanamadı.',
+
+        response.status,
+
+        data
       );
     }
 
@@ -195,7 +286,7 @@ async function postUniversal<T>(
 
 
 // ======================================================
-// VİDEO BAŞLIĞI
+// VIDEO BASLIGI
 // ======================================================
 
 export function getUniversalVideoTitle(
@@ -216,7 +307,7 @@ export function getUniversalVideoTitle(
 
     const title = decodeURIComponent(lastPart)
       .replace(
-        /\.(mp4|m4v|webm|mov|m3u8|html)$/i,
+        /\.(mp4|m4v|webm|mov|m3u8|mkv|html|htm)$/i,
         ''
       )
       .replace(/[-_]+/g, ' ')
@@ -232,7 +323,7 @@ export function getUniversalVideoTitle(
 
 
 // ======================================================
-// VİDEO ERİŞİM KONTROLÜ
+// VIDEO ERISIM KONTROLU
 // ======================================================
 
 export async function probeUniversalVideo(
@@ -242,17 +333,183 @@ export async function probeUniversalVideo(
   const cleanUrl = url.trim();
 
   return postUniversal<VideoProbeResult>(
+
     'probe',
+
     {
       url: cleanUrl,
     },
+
     45000
   );
 }
 
 
 // ======================================================
-// ANALİZ + OTOMATİK KÜTÜPHANE KAYDI
+// GENEL WEB BAGLANTISI COZUMLEME
+// ======================================================
+
+export async function resolveLexifyLink(
+  value: string
+): Promise<LinkResolutionResult> {
+
+  const cleanUrl = value.trim();
+
+  let parsed: URL;
+
+  try {
+
+    parsed = new URL(cleanUrl);
+
+  } catch {
+
+    throw new Error(
+      'Lütfen geçerli bir web sitesi bağlantısı gir.'
+    );
+  }
+
+  if (
+    parsed.protocol !== 'https:' &&
+    parsed.protocol !== 'http:'
+  ) {
+
+    throw new Error(
+      'Geçerli bir HTTP veya HTTPS bağlantısı gir.'
+    );
+  }
+
+  if (
+    parsed.username ||
+    parsed.password
+  ) {
+
+    throw new Error(
+      'Kimlik bilgisi içeren bağlantılar desteklenmiyor.'
+    );
+  }
+
+  const localKind =
+    classifyLexifyLink(cleanUrl);
+
+
+  // Mevcut YouTube sistemi degismez.
+
+  if (localKind === 'youtube') {
+
+    return {
+
+      kind: 'youtube',
+
+      url: cleanUrl,
+    };
+  }
+
+
+  // Bilinen veya dogrudan video baglantilari.
+
+  if (localKind === 'video') {
+
+    const probe =
+      await probeUniversalVideo(cleanUrl);
+
+    return {
+
+      kind: 'video',
+
+      url: cleanUrl,
+
+      probe,
+    };
+  }
+
+
+  // Bilinmeyen web baglantilarini sunucuya sor.
+  // Kullanici MP4 adresi bulmak zorunda degildir.
+
+  try {
+
+    const probe =
+      await probeUniversalVideo(cleanUrl);
+
+    if (
+      probe.use_existing_system ||
+      probe.source_type === 'youtube'
+    ) {
+
+      return {
+
+        kind: 'youtube',
+
+        url: cleanUrl,
+      };
+    }
+
+    if (
+      probe.basarili &&
+      probe.accessible &&
+      probe.video_url
+    ) {
+
+      return {
+
+        kind: 'video',
+
+        url: cleanUrl,
+
+        probe,
+      };
+    }
+
+    return {
+
+      kind: 'article',
+
+      url: cleanUrl,
+    };
+
+  } catch (error) {
+
+    if (error instanceof UniversalApiError) {
+
+      if (
+        error.status === 401 ||
+        error.status === 403 ||
+        error.status === 429 ||
+        error.status >= 500
+      ) {
+
+        throw error;
+      }
+
+      if (
+        error.payload?.source_type === 'restricted'
+      ) {
+
+        throw error;
+      }
+
+      if (
+        error.payload?.source_type === 'web_page' ||
+        error.status === 400 ||
+        error.status === 422
+      ) {
+
+        return {
+
+          kind: 'article',
+
+          url: cleanUrl,
+        };
+      }
+    }
+
+    throw error;
+  }
+}
+
+
+// ======================================================
+// ANALIZ + OTOMATIK KUTUPHANE KAYDI
 // ======================================================
 
 export async function analyzeUniversalVideo(
@@ -273,13 +530,14 @@ export async function analyzeUniversalVideo(
     await AsyncStorage.getItem('userToken');
 
   if (!token) {
+
     throw new Error(
       'Lütfen yeniden giriş yap.'
     );
   }
 
 
-  // Daha önce analiz edilen videoyu kontrol et.
+  // Daha once analiz edilen videoyu kontrol et.
 
   const cachedVideo =
     await findSavedUniversalVideo(
@@ -296,15 +554,20 @@ export async function analyzeUniversalVideo(
   }
 
 
-  // Kayıt yoksa Whisper ile yeni analiz oluştur.
+  // Normal web sayfasi veya dogrudan video URL.
+  // Kaynak cozumleme sunucu tarafinda gerceklesir.
 
   const data =
     await postUniversal<UniversalVideoData>(
+
       'analyze',
+
       {
         url: cleanUrl,
+
         rights_confirmed: true,
       },
+
       30 * 60 * 1000
     );
 
@@ -322,6 +585,8 @@ export async function analyzeUniversalVideo(
 
     ...data,
 
+    // Kullanicinin yapistirdigi orijinal web adresi.
+
     source_url: cleanUrl,
 
     word_timings:
@@ -334,7 +599,7 @@ export async function analyzeUniversalVideo(
   };
 
 
-  // Başarılı analizi Metinlerim'e otomatik kaydet.
+  // Basarili analizi Metinlerim'e otomatik kaydet.
 
   const title =
     getUniversalVideoTitle(cleanUrl);
@@ -343,7 +608,9 @@ export async function analyzeUniversalVideo(
 
     const savedItem =
       await saveUniversalVideo(
+
         normalizedData,
+
         title
       );
 

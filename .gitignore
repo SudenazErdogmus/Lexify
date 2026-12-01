@@ -233,3 +233,5 @@ media/
 /PaytakWorld/UserSettings/
 /PaytakWorld/Build/
 /PaytakWorld/Builds/
+
+.django_secret_key

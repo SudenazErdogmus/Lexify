@@ -206,6 +206,11 @@ def resolve_video_source(raw_url):
 
         if not resolved_url:
 
+            if source_type == "web_page":
+                from .universal_web_video_service import resolve_web_video
+
+                return resolve_web_video(page_url)
+
             return {
                 "basarili": False,
                 "source_type": source_type,
@@ -1017,7 +1022,7 @@ def analyze_video_url(raw_url):
                 "Global onbellek kontrol ediliyor..."
             )
 
-            probe = probe_video_source(raw_url)
+            probe = probe_video_source(validation["video_url"])
 
             if probe.get("basarili"):
 
