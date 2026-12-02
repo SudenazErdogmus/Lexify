@@ -13,7 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 

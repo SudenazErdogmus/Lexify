@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import React, {
   useState,
   useEffect,
@@ -39,6 +40,7 @@ import WelcomeScreen from '../screens/WelcomeScreen';
 import LoginScreen from '../screens/LoginScreen';
 import LevelSelectionScreen from '../screens/LevelSelectionScreen';
 import HomeScreen from '../screens/HomeScreen';
+import PaytakScreen from '../screens/PaytakScreen';
 import ResultScreen from '../screens/ResultScreen';
 import DictionaryScreen from '../screens/DictionaryScreen';
 import DailyRecordsScreen from '../screens/DailyRecordsScreen';
@@ -50,7 +52,7 @@ import UniversalVideoScreen from '../screens/UniversalVideoScreen';
 import AdminDashboardScreen from '../screens/AdminDashboardScreen';
 
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 
 
 Notifications.setNotificationHandler({
@@ -170,6 +172,31 @@ function MainTabs({ navigation }: any) {
 
   }, [roleRetry]);
 
+
+  // Record daily entry even when the player never opens the Paytak tab.
+  useEffect(() => {
+    if (isAdmin !== false) return;
+    let active = true;
+    let running = false;
+    const controller = new AbortController();
+    const refreshTasks = async () => {
+      if (!active || running) return;
+      running = true;
+      try {
+        const token = await AsyncStorage.getItem('userToken');
+        if (!token || !active) return;
+        await fetch(`${API_URL}/api/paytak/tasks/`, {
+          method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          signal: controller.signal,
+        });
+      } catch { /* Retry on the next foreground interval. */ }
+      finally { running = false; }
+    };
+    void refreshTasks();
+    const interval = setInterval(() => { if (AppState.currentState === 'active') void refreshTasks(); }, 60000);
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') void refreshTasks(); });
+    return () => { active = false; controller.abort(); clearInterval(interval); subscription.remove(); };
+  }, [isAdmin, AsyncStorage]);
 
   // ====================================================
   // MEVCUT BILDIRIM SISTEMI
@@ -479,6 +506,8 @@ function MainTabs({ navigation }: any) {
                 ? 'layers'
                 : 'layers-outline';
 
+            } else if (route.name === 'Paytak') {
+              iconName = focused ? 'game-controller' : 'game-controller-outline';
             } else if (
               route.name === 'Profile'
             ) {
@@ -584,6 +613,8 @@ function MainTabs({ navigation }: any) {
           )}
         </Tab.Screen>
 
+
+        <Tab.Screen name="Paytak" component={PaytakScreen} options={{tabBarLabel: 'Paytak'}} listeners={guardTabPress} />
 
         <Tab.Screen
           name="Profile"

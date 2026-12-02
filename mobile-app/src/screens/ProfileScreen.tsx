@@ -25,7 +25,7 @@ import LexifyAlertModal, {
   LexifyAlertVariant,
 } from '../components/LexifyAlertModal';
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];

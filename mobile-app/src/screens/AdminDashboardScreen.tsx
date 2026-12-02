@@ -27,7 +27,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 
-const API_URL = 'http://192.168.1.107:8000/api/admin-panel';
+const API_URL = 'http://127.0.0.1:8000/api/admin-panel';
 
 const COLORS = {
   background: '#130B29',

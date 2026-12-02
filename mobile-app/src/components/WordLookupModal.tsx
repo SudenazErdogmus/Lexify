@@ -13,7 +13,7 @@ import * as Speech from 'expo-speech';
 import { setAudioModeAsync } from 'expo-audio';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 
 interface WordLookupModalProps {
   visible: boolean;

@@ -31,7 +31,7 @@ import {
   prefetchNaturalAudio,
 } from '../utils/audioPlayer';
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 
 type EntryCategory = 'word' | 'phrasal_verb' | 'idiom';
@@ -627,7 +627,7 @@ export default function ResultScreen({ route, navigation }: any) {
       const bodyData =
         contentType === 'link'
           ? { url: content, level }
-          : { text: content, level };
+          : { text: content, level, ...(route?.params?.sourceType === 'image' ? { paytak_image_pages: route.params.paytakImagePages || [] } : {}) };
 
       const [analyzeRes, savedRes] = await Promise.all([
         fetch(`${API_URL}/api/media-sources/process_url/`, {

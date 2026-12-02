@@ -34,6 +34,29 @@ from .account_views import (
     SecureCurrentUserProfileView,
 )
 
+from .weekly_admin_views import WeeklyAdminReportView
+
+from .library_views import (
+    PersonalLibraryView,
+    AdminLibraryContentsView,
+)
+
+from .paytak_views import (
+    PaytakTasksView,
+    PaytakPhotoOCRView,
+    PaytakMediaSourceViewSet,
+    PaytakUniversalVideoAnalyzeView,
+)
+
+from .paytak_game_views import (
+    PaytakGameSessionView,
+    PaytakGameWalletView,
+)
+
+from .paytak_game_rewards import (
+    PaytakGameRewardView,
+)
+
 
 TTSTimingsView = getattr(
     existing_views,
@@ -44,210 +67,211 @@ TTSTimingsView = getattr(
 
 router = DefaultRouter()
 
-router.register(
-    r'users',
-    UserViewSet,
-)
-
-router.register(
-    r'media-sources',
-    MediaSourceViewSet,
-)
-
-router.register(
-    r'contextual-words',
-    ContextualWordViewSet,
-)
-
-router.register(
-    r'notion-sync-logs',
-    NotionSyncLogViewSet,
-)
-
-router.register(
-    r'flashcard-sessions',
-    FlashcardSessionViewSet,
-)
+router.register(r"users", UserViewSet)
+router.register(r"media-sources", MediaSourceViewSet)
+router.register(r"contextual-words", ContextualWordViewSet)
+router.register(r"notion-sync-logs", NotionSyncLogViewSet)
+router.register(r"flashcard-sessions", FlashcardSessionViewSet)
 
 
 urlpatterns = [
 
-    # ==================================================
-    # LEXIFY CUSTOM ADMIN PANEL
-    # ==================================================
+    # PAYTAKWORLD
 
     path(
-        'admin-panel/',
-        include('api.admin_views'),
+        "paytak/tasks/",
+        PaytakTasksView.as_view(),
+        name="paytak-tasks",
     ),
 
-    # ==================================================
-    # HESAP GUVENLIGI
-    # ==================================================
+    path(
+        "paytak/game/session/",
+        PaytakGameSessionView.as_view(),
+        name="paytak-game-session",
+    ),
 
     path(
-        'account/change-password/',
+        "paytak/game/wallet/",
+        PaytakGameWalletView.as_view(),
+        name="paytak-game-wallet",
+    ),
+
+    path(
+        "paytak/game/rewards/",
+        PaytakGameRewardView.as_view(),
+        name="paytak-game-rewards",
+    ),
+
+    path(
+        "ocr/extract/",
+        PaytakPhotoOCRView.as_view(),
+    ),
+
+    path(
+        "media-sources/process_url/",
+        PaytakMediaSourceViewSet.as_view({
+            "post": "process_url",
+        }),
+    ),
+
+    path(
+        "universal-video/analyze/",
+        PaytakUniversalVideoAnalyzeView.as_view(),
+    ),
+
+    # ADMIN PANEL
+
+    path(
+        "admin-panel/",
+        include("api.admin_views"),
+    ),
+
+    # ACCOUNT SECURITY
+
+    path(
+        "account/change-password/",
         ChangePasswordView.as_view(),
-        name='account_change_password',
+        name="account_change_password",
     ),
 
-    # ==================================================
-    # MEVCUT API
-    # ==================================================
+    # EXISTING API
+
+    path("", include(router.urls)),
 
     path(
-        '',
-        include(router.urls),
-    ),
-
-    path(
-        'register/',
+        "register/",
         RegisterView.as_view(),
-        name='register',
+        name="register",
     ),
 
     path(
-        'token/',
+        "token/",
         CustomTokenObtainPairView.as_view(),
-        name='token_obtain_pair',
+        name="token_obtain_pair",
     ),
 
     path(
-        'token/refresh/',
+        "token/refresh/",
         TokenRefreshView.as_view(),
-        name='token_refresh',
+        name="token_refresh",
     ),
 
     path(
-        'auth/google/',
+        "auth/google/",
         GoogleAuthView.as_view(),
-        name='google_auth',
+        name="google_auth",
     ),
 
     path(
-        'me/',
+        "me/",
         SecureCurrentUserProfileView.as_view(),
-        name='current_user_profile',
+        name="current_user_profile",
     ),
 
     path(
-        'word-lookup/',
+        "word-lookup/",
         WordLookupView.as_view(),
-        name='word_lookup',
+        name="word_lookup",
     ),
 
     path(
-        'popular-words/',
+        "popular-words/",
         PopularWordsView.as_view(),
-        name='popular_words',
+        name="popular_words",
     ),
 
     path(
-        'dictionary/translate-contexts/',
+        "dictionary/translate-contexts/",
         BatchContextTranslateView.as_view(),
-        name='batch_context_translate',
+        name="batch_context_translate",
     ),
 
-    # ==================================================
     # OCR
-    # ==================================================
 
     path(
-        'ocr/extract/',
+        "ocr/extract/",
         PhotoOCRView.as_view(),
-        name='photo_ocr_extract',
+        name="photo_ocr_extract",
     ),
 
-    # ==================================================
-    # DOGAL SESLENDIRME VE KELIME SENKRONIZASYONU
-    # ==================================================
+    # AUDIO
 
     path(
-        'audio/speak/',
+        "audio/speak/",
         TTSAudioView.as_view(),
-        name='audio_speak',
+        name="audio_speak",
     ),
 
     path(
-        'audio/timings/',
+        "audio/timings/",
         TTSTimingsView.as_view(),
-        name='audio_timings',
+        name="audio_timings",
     ),
 
     path(
-        'audio/reader-timings/',
+        "audio/reader-timings/",
         ReaderTimingsView.as_view(),
-        name='reader_timings',
+        name="reader_timings",
     ),
 
-    # ==================================================
-    # SM-2 PRATIK VE SESLI DIKTE
-    # ==================================================
+    # PRACTICE
 
     path(
-        'practice/deck/',
+        "practice/deck/",
         PracticeDeckView.as_view(),
-        name='practice_deck',
+        name="practice_deck",
     ),
 
     path(
-        'practice/extra-set/',
+        "practice/extra-set/",
         PracticeExtraSetView.as_view(),
-        name='practice_extra_set',
+        name="practice_extra_set",
     ),
 
     path(
-        'practice/submit/',
+        "practice/submit/",
         PracticeSubmitView.as_view(),
-        name='practice_submit',
+        name="practice_submit",
     ),
 
     path(
-        'practice/abandon/',
+        "practice/abandon/",
         PracticeAbandonView.as_view(),
-        name='practice_abandon',
+        name="practice_abandon",
     ),
 
     path(
-        'practice/transcribe/',
+        "practice/transcribe/",
         SpeechToTextView.as_view(),
-        name='practice_transcribe',
+        name="practice_transcribe",
     ),
 
-    # ==================================================
     # UNIVERSAL VIDEO
-    # ==================================================
 
     path(
-        'universal-video/',
-        include('api.universal_video_urls'),
+        "universal-video/",
+        include("api.universal_video_urls"),
     ),
-]
 
-from .weekly_admin_views import WeeklyAdminReportView
+    # WEEKLY ADMIN REPORT
 
-urlpatterns += [
     path(
-        'admin-panel/weekly/',
+        "admin-panel/weekly/",
         WeeklyAdminReportView.as_view(),
-        name='admin-weekly-report',
+        name="admin-weekly-report",
     ),
-]
 
-from .library_views import (
-    PersonalLibraryView,
-    AdminLibraryContentsView,
-)
+    # PERSONAL LIBRARY
 
-urlpatterns += [
     path(
-        'library/',
+        "library/",
         PersonalLibraryView.as_view(),
-        name='personal-library',
+        name="personal-library",
     ),
+
     path(
-        'admin-panel/library-contents/',
+        "admin-panel/library-contents/",
         AdminLibraryContentsView.as_view(),
-        name='admin-library-contents',
+        name="admin-library-contents",
     ),
 ]

@@ -41,7 +41,7 @@ import {
 
 const { width } = Dimensions.get('window');
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 
 const bgSource = require('../../assets/login-bg.jpeg');
 
@@ -107,6 +107,7 @@ export default function HomeScreen({
   const pickerLockRef = useRef(false);
   const photoSequenceRef = useRef(0);
 
+  const ocrProofRef = useRef(new Map<string, string>());
   const ocrCacheRef = useRef(
     new Map<string, string>()
   );
@@ -452,6 +453,7 @@ export default function HomeScreen({
       onConfirm: () => {
         setPhotos([]);
         ocrCacheRef.current.clear();
+      ocrProofRef.current.clear();
         setProcessingPage(0);
         setProcessingTotal(0);
       },
@@ -606,6 +608,7 @@ export default function HomeScreen({
         );
       }
 
+      if (typeof data.paytak_image_proof === 'string') ocrProofRef.current.set(photo.id, data.paytak_image_proof);
       ocrCacheRef.current.set(
         photo.id,
         extractedText
@@ -982,6 +985,7 @@ export default function HomeScreen({
           contentType: 'text',
           content: combinedText,
           sourceType: 'image',
+          paytakImagePages: pageTexts.map((text, index) => ({text, proof: ocrProofRef.current.get(selectedPhotos[index].id) || ''})),
           pageCount: total,
         }
       );
@@ -993,6 +997,7 @@ export default function HomeScreen({
       setInputValue('');
 
       ocrCacheRef.current.clear();
+      ocrProofRef.current.clear();
 
     } catch (error) {
 
@@ -1070,6 +1075,7 @@ export default function HomeScreen({
         try {
 
           ocrCacheRef.current.clear();
+      ocrProofRef.current.clear();
 
           setPhotos([]);
 
@@ -1193,68 +1199,6 @@ export default function HomeScreen({
 
             </View>
 
-
-            {/* İSTATİSTİK KARTLARI */}
-
-            <View style={styles.statsContainer}>
-
-              <BlurView
-                intensity={40}
-                tint="dark"
-                style={styles.statBox}
-              >
-
-                <View style={styles.statIconWrapper}>
-                  <Ionicons
-                    name="flame"
-                    size={22}
-                    color="#FEF08A"
-                  />
-                </View>
-
-                <View style={styles.statTextWrapper}>
-
-                  <Text style={styles.statValue}>
-                    3 Gün
-                  </Text>
-
-                  <Text style={styles.statLabel}>
-                    Çalışma Serisi
-                  </Text>
-
-                </View>
-
-              </BlurView>
-
-              <BlurView
-                intensity={40}
-                tint="dark"
-                style={styles.statBox}
-              >
-
-                <View style={styles.statIconWrapper}>
-                  <Ionicons
-                    name="library"
-                    size={22}
-                    color="#FEF08A"
-                  />
-                </View>
-
-                <View style={styles.statTextWrapper}>
-
-                  <Text style={styles.statValue}>
-                    142
-                  </Text>
-
-                  <Text style={styles.statLabel}>
-                    Öğrenilen Kelime
-                  </Text>
-
-                </View>
-
-              </BlurView>
-
-            </View>
 
 
             {/* ANA KART */}

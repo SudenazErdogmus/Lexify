@@ -25,7 +25,7 @@ import LexifyAlertModal, {
 } from '../components/LexifyAlertModal';
 
 const { width } = Dimensions.get('window');
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 
 const logoSource = require('../../assets/lexify-logo.png');
 const bgSource = require('../../assets/login-bg.jpeg');

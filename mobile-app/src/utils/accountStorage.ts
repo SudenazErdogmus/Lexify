@@ -2,7 +2,7 @@ import RawStorage from '@react-native-async-storage/async-storage';
 import { Alert } from 'react-native';
 
 const PREFIX = 'lexify_account_v1:';
-const API_URL = 'http://192.168.1.107:8000/api/library/';
+const API_URL = 'http://127.0.0.1:8000/api/library/';
 const SESSION_KEYS = ['userToken', 'refreshToken', 'username', 'userEmail', 'userFirstName', 'userLastName', 'userLevel'];
 const PERSONAL_KEYS = new Set(['savedTexts', 'lexify_text_library_v1', 'isPro', 'ytPremiumConnected', 'lexifyGeneratingExtraSet']);
 const VIDEO_PREFIX = 'lexify_universal_video_v1_';

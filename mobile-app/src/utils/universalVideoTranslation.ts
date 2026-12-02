@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 
 const MAX_BATCH_SIZE = 60;
 const MAX_CACHE_SIZE = 5000;

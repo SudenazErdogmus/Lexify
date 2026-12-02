@@ -1,0 +1,9 @@
+Paytak World final update package
+
+Included final adjustments:
+- Global larger Paytak scale standardization
+- Kitchen M3 main room override + M1/M2/M3 action references
+- Cinema S2-B main room override; split screen left untouched
+- Wardrobe panel upgraded to 2-column scroll layout
+- Bedroom wardrobe enlarged and bed layout adjusted
+- Cozy kitchen/cinema bottom buttons removed; stove/counter and sofa/screen clicks used instead

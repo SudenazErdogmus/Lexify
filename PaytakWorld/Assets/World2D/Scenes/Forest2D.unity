@@ -1,0 +1,986 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!29 &1
+OcclusionCullingSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_OcclusionBakeSettings:
+    smallestOccluder: 5
+    smallestHole: 0.25
+    backfaceThreshold: 100
+  m_SceneGUID: 00000000000000000000000000000000
+  m_OcclusionCullingData: {fileID: 0}
+--- !u!104 &2
+RenderSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 10
+  m_Fog: 0
+  m_FogColor: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+  m_FogMode: 3
+  m_FogDensity: 0.01
+  m_LinearFogStart: 0
+  m_LinearFogEnd: 300
+  m_AmbientSkyColor: {r: 0.212, g: 0.227, b: 0.259, a: 1}
+  m_AmbientEquatorColor: {r: 0.114, g: 0.125, b: 0.133, a: 1}
+  m_AmbientGroundColor: {r: 0.047, g: 0.043, b: 0.035, a: 1}
+  m_AmbientIntensity: 1
+  m_AmbientMode: 0
+  m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
+  m_SkyboxMaterial: {fileID: 10304, guid: 0000000000000000f000000000000000, type: 0}
+  m_HaloStrength: 0.5
+  m_FlareStrength: 1
+  m_FlareFadeSpeed: 3
+  m_HaloTexture: {fileID: 0}
+  m_SpotCookie: {fileID: 10001, guid: 0000000000000000e000000000000000, type: 0}
+  m_DefaultReflectionMode: 0
+  m_DefaultReflectionResolution: 128
+  m_ReflectionBounces: 1
+  m_ReflectionIntensity: 1
+  m_CustomReflection: {fileID: 0}
+  m_Sun: {fileID: 0}
+  m_UseRadianceAmbientProbe: 0
+--- !u!157 &3
+LightmapSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 13
+  m_BakeOnSceneLoad: 0
+  m_GISettings:
+    serializedVersion: 2
+    m_BounceScale: 1
+    m_IndirectOutputScale: 1
+    m_AlbedoBoost: 1
+    m_EnvironmentLightingMode: 0
+    m_EnableBakedLightmaps: 1
+    m_EnableRealtimeLightmaps: 0
+  m_LightmapEditorSettings:
+    serializedVersion: 12
+    m_Resolution: 2
+    m_BakeResolution: 40
+    m_AtlasSize: 1024
+    m_AO: 0
+    m_AOMaxDistance: 1
+    m_CompAOExponent: 1
+    m_CompAOExponentDirect: 0
+    m_ExtractAmbientOcclusion: 0
+    m_Padding: 2
+    m_LightmapParameters: {fileID: 0}
+    m_LightmapsBakeMode: 1
+    m_TextureCompression: 1
+    m_ReflectionCompression: 2
+    m_MixedBakeMode: 2
+    m_BakeBackend: 1
+    m_PVRSampling: 1
+    m_PVRDirectSampleCount: 32
+    m_PVRSampleCount: 512
+    m_PVRBounces: 2
+    m_PVREnvironmentSampleCount: 256
+    m_PVREnvironmentReferencePointCount: 2048
+    m_PVRFilteringMode: 1
+    m_PVRDenoiserTypeDirect: 1
+    m_PVRDenoiserTypeIndirect: 1
+    m_PVRDenoiserTypeAO: 1
+    m_PVRFilterTypeDirect: 0
+    m_PVRFilterTypeIndirect: 0
+    m_PVRFilterTypeAO: 0
+    m_PVREnvironmentMIS: 1
+    m_PVRCulling: 1
+    m_PVRFilteringGaussRadiusDirect: 1
+    m_PVRFilteringGaussRadiusIndirect: 1
+    m_PVRFilteringGaussRadiusAO: 1
+    m_PVRFilteringAtrousPositionSigmaDirect: 0.5
+    m_PVRFilteringAtrousPositionSigmaIndirect: 2
+    m_PVRFilteringAtrousPositionSigmaAO: 1
+    m_ExportTrainingData: 0
+    m_TrainingDataDestination: TrainingData
+    m_LightProbeSampleCountMultiplier: 4
+  m_LightingDataAsset: {fileID: 20201, guid: 0000000000000000f000000000000000, type: 0}
+  m_LightingSettings: {fileID: 0}
+--- !u!196 &4
+NavMeshSettings:
+  serializedVersion: 2
+  m_ObjectHideFlags: 0
+  m_BuildSettings:
+    serializedVersion: 3
+    agentTypeID: 0
+    agentRadius: 0.5
+    agentHeight: 2
+    agentSlope: 45
+    agentClimb: 0.4
+    ledgeDropHeight: 0
+    maxJumpAcrossDistance: 0
+    minRegionArea: 2
+    manualCellSize: 0
+    cellSize: 0.16666667
+    manualTileSize: 0
+    tileSize: 256
+    buildHeightMesh: 0
+    maxJobWorkers: 0
+    preserveTilesOutsideBounds: 0
+    debug:
+      m_Flags: 0
+  m_NavMeshData: {fileID: 0}
+--- !u!1 &330060880
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 330060882}
+  - component: {fileID: 330060883}
+  - component: {fileID: 330060886}
+  - component: {fileID: 330060885}
+  - component: {fileID: 330060884}
+  m_Layer: 0
+  m_Name: PaytakWorld2D
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &330060882
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330060880}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &330060883
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330060880}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6bfe087cc02b0574a97320fdedc77178, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  cozy90Enabled: 1
+  characterSizeMultiplier90: 1.22
+  baseCharacterHeight90: 2.25
+  chairSeat90: {x: 0.55, y: 0.4}
+  creamChairSeat90: {x: 0.56, y: 0.42}
+  lavenderChairSeat90: {x: 0.42, y: 0.38}
+  forestChairSeatOffset90: {x: 0.03, y: -0.09}
+  creamChairSeatOffset90: {x: 0.02, y: -0.1}
+  lavenderChairSeatOffset90: {x: 0.07, y: -0.08}
+  roomItemTextures90:
+  - {fileID: 2800000, guid: 751c31fe42d26e144a6d251740dfce32, type: 3}
+  - {fileID: 2800000, guid: 80912d3ada2069d4d95a909437645c0e, type: 3}
+  - {fileID: 2800000, guid: abcefa5688f3cfc4882d39017cda8c4e, type: 3}
+  - {fileID: 2800000, guid: 602867d6e4ba6824e8cac7977370adf6, type: 3}
+  - {fileID: 2800000, guid: 7fc62d307bd2998409d97a2d8d1ebaef, type: 3}
+  - {fileID: 2800000, guid: 5ecd5efe1c372ee4e9edf82bee482272, type: 3}
+  - {fileID: 2800000, guid: 3f57539b68bb18941b03a756a4611493, type: 3}
+  - {fileID: 2800000, guid: 195d25d8efd81774dbbd2d795ceaadc5, type: 3}
+  - {fileID: 2800000, guid: f4d5872fc00d45f4595ab9cb09ac39b4, type: 3}
+  - {fileID: 2800000, guid: b93a8e28acd089f4ea2cb3784d057caa, type: 3}
+  - {fileID: 2800000, guid: aad8146a1268143439001dbe1fdfa3b3, type: 3}
+  - {fileID: 2800000, guid: 1648d433487371649b852c2b4f017101, type: 3}
+  - {fileID: 2800000, guid: bccd944614137884b99dbc1416957c4b, type: 3}
+  - {fileID: 2800000, guid: 566da060fb2534c4cb450924fd5f7d23, type: 3}
+  - {fileID: 2800000, guid: 6c96c3571bdd0d7409657e013ad60343, type: 3}
+  - {fileID: 2800000, guid: f0a3246b2230ee24cae9d0c1d03d66ea, type: 3}
+  - {fileID: 2800000, guid: c52eb79ad73d15a4982b4685d8fb6a2d, type: 3}
+  - {fileID: 2800000, guid: 67b9ad6ad72861646ba877fed6e82581, type: 3}
+  - {fileID: 2800000, guid: a6557928819dadd48b7c5bd3ce4fd4a7, type: 3}
+  - {fileID: 2800000, guid: 212647514d4f2714c8e1e7fb3db1663c, type: 3}
+  - {fileID: 2800000, guid: 2e3bda3013a54da4faacf3f79661d35c, type: 3}
+  - {fileID: 2800000, guid: bd02ffabe501a564c9aeb30e63e1ef50, type: 3}
+  - {fileID: 2800000, guid: 9cb4933dc5b13d7489f24b3c7dc54ef1, type: 3}
+  - {fileID: 2800000, guid: 49d3c854621ccfb4d935d87c876de22e, type: 3}
+  - {fileID: 2800000, guid: bc23f06144548c54bb228006f66418a3, type: 3}
+  - {fileID: 2800000, guid: fc146bc6608cef945b25f4f46dfdbd31, type: 3}
+  - {fileID: 2800000, guid: 4fdb164d3aa5b5a48b7bbfb86107c81b, type: 3}
+  - {fileID: 2800000, guid: 2d15bdf405e96e749b06f256cef0fce7, type: 3}
+  - {fileID: 2800000, guid: d7495cdf22318ba4695d6759908521de, type: 3}
+  - {fileID: 2800000, guid: 6f87130f1cc7b5b45be0d2a0874d8a27, type: 3}
+  - {fileID: 2800000, guid: dd43cadb12304594fb78c8f99da312ff, type: 3}
+  - {fileID: 2800000, guid: 3e2f7f29f6abad74fbef166643c7a450, type: 3}
+  - {fileID: 2800000, guid: d91e487486d2a5243a1a4281d8bf6eba, type: 3}
+  - {fileID: 2800000, guid: b10314fab4f4f8b41af5833a31b86a75, type: 3}
+  - {fileID: 2800000, guid: 94ac759d14577104da9472c782cc7db4, type: 3}
+  - {fileID: 2800000, guid: 154e94975e534f1479a36f4b3b8b9692, type: 3}
+  - {fileID: 2800000, guid: ed3dfb49a412eb44fabcc539e36b1750, type: 3}
+  - {fileID: 2800000, guid: 64b2e0c22fbbe354585b176ab5832859, type: 3}
+  - {fileID: 2800000, guid: 6273d1bf6fb35b44486641fb9c5cc43a, type: 3}
+  - {fileID: 2800000, guid: 4611857c0e90e1749a03bc00718c89ca, type: 3}
+  - {fileID: 2800000, guid: 532140044173fcb4eadb6b382b0b534d, type: 3}
+  - {fileID: 2800000, guid: fc70fa3bb6435644aaf5dd378b866fce, type: 3}
+  roomItemBounds90:
+  - serializedVersion: 2
+    x: 0.14845705
+    y: 0.063262194
+    width: 0.70391995
+    height: 0.8818598
+  - serializedVersion: 2
+    x: 0.1272578
+    y: 0.02788536
+    width: 0.7348112
+    height: 0.9310612
+  - serializedVersion: 2
+    x: 0.15049343
+    y: 0.06805878
+    width: 0.6981908
+    height: 0.86620265
+  - serializedVersion: 2
+    x: 0.12260217
+    y: 0.02972561
+    width: 0.75145954
+    height: 0.9405488
+  - serializedVersion: 2
+    x: 0.14842455
+    y: 0.07356322
+    width: 0.6973466
+    height: 0.8597701
+  - serializedVersion: 2
+    x: 0.14907333
+    y: 0.062352013
+    width: 0.69943595
+    height: 0.8847672
+  - serializedVersion: 2
+    x: 0.14253049
+    y: 0.05087573
+    width: 0.70045733
+    height: 0.8648874
+  - serializedVersion: 2
+    x: 0.1295573
+    y: 0.017578125
+    width: 0.71875
+    height: 0.95996094
+  - serializedVersion: 2
+    x: 0.053385418
+    y: 0.16210938
+    width: 0.9264323
+    height: 0.59375
+  - serializedVersion: 2
+    x: 0.076219514
+    y: 0.027522936
+    width: 0.7690549
+    height: 0.9424521
+  - serializedVersion: 2
+    x: 0.046493903
+    y: 0.047539618
+    width: 0.8993902
+    height: 0.84320265
+  - serializedVersion: 2
+    x: 0.083841465
+    y: 0.062552124
+    width: 0.7934451
+    height: 0.8732277
+  - serializedVersion: 2
+    x: 0.07164634
+    y: 0.07506255
+    width: 0.8605183
+    height: 0.7856547
+  - serializedVersion: 2
+    x: 0.056847546
+    y: 0.02141802
+    width: 0.8604651
+    height: 0.9423929
+  - serializedVersion: 2
+    x: 0.08268229
+    y: 0.0625
+    width: 0.828125
+    height: 0.78125
+  - serializedVersion: 2
+    x: 0.16776316
+    y: 0.016241299
+    width: 0.6011513
+    height: 0.95591646
+  - serializedVersion: 2
+    x: 0.1160221
+    y: 0.087476976
+    width: 0.8301105
+    height: 0.8314917
+  - serializedVersion: 2
+    x: 0.12206573
+    y: 0.08943089
+    width: 0.75586855
+    height: 0.795935
+  - serializedVersion: 2
+    x: 0.16901408
+    y: 0.15447155
+    width: 0.6611894
+    height: 0.68455285
+  - serializedVersion: 2
+    x: 0.10611979
+    y: 0.103515625
+    width: 0.8072917
+    height: 0.75097656
+  - serializedVersion: 2
+    x: 0.13771518
+    y: 0.12601626
+    width: 0.74413145
+    height: 0.7382114
+  - serializedVersion: 2
+    x: 0.3090767
+    y: 0.09512195
+    width: 0.37949923
+    height: 0.8081301
+  - serializedVersion: 2
+    x: 0.11815336
+    y: 0.101626016
+    width: 0.74100155
+    height: 0.7626016
+  - serializedVersion: 2
+    x: 0.16601562
+    y: 0.057617188
+    width: 0.6425781
+    height: 0.87597656
+  - serializedVersion: 2
+    x: 0.1259781
+    y: 0.087804876
+    width: 0.74334896
+    height: 0.8186992
+  - serializedVersion: 2
+    x: 0.09859155
+    y: 0.14471544
+    width: 0.79499215
+    height: 0.68373984
+  - serializedVersion: 2
+    x: 0.13380282
+    y: 0.17723577
+    width: 0.7245696
+    height: 0.61300814
+  - serializedVersion: 2
+    x: 0.08460366
+    y: 0.13678065
+    width: 0.8132622
+    height: 0.70391995
+  - serializedVersion: 2
+    x: 0.116615854
+    y: 0.120934114
+    width: 0.75762194
+    height: 0.7481234
+  - serializedVersion: 2
+    x: 0.09507042
+    y: 0.14259928
+    width: 0.8042253
+    height: 0.6787004
+  - serializedVersion: 2
+    x: 0.08841463
+    y: 0.13928273
+    width: 0.8178354
+    height: 0.64804006
+  - serializedVersion: 2
+    x: 0.10359116
+    y: 0.13351749
+    width: 0.7900553
+    height: 0.6777164
+  - serializedVersion: 2
+    x: 0.13771518
+    y: 0.09430894
+    width: 0.73239434
+    height: 0.7878049
+  - serializedVersion: 2
+    x: 0.10221354
+    y: 0.18359375
+    width: 0.77734375
+    height: 0.6064453
+  - serializedVersion: 2
+    x: 0.09424809
+    y: 0.14036697
+    width: 0.80457383
+    height: 0.6862385
+  - serializedVersion: 2
+    x: 0.0980663
+    y: 0.12523021
+    width: 0.785221
+    height: 0.7320442
+  - serializedVersion: 2
+    x: 0.070884146
+    y: 0.06088407
+    width: 0.85289633
+    height: 0.8715596
+  - serializedVersion: 2
+    x: 0.16862416
+    y: 0.054545455
+    width: 0.66442955
+    height: 0.8871212
+  - serializedVersion: 2
+    x: 0.21517996
+    y: 0.06097561
+    width: 0.56416273
+    height: 0.8560976
+  - serializedVersion: 2
+    x: 0.084635414
+    y: 0.057617188
+    width: 0.82877606
+    height: 0.87109375
+  - serializedVersion: 2
+    x: 0.086124405
+    y: 0.06695005
+    width: 0.8277512
+    height: 0.8331562
+  - serializedVersion: 2
+    x: 0.10682288
+    y: 0.089483395
+    width: 0.7849759
+    height: 0.8108856
+  legacyItemBounds90:
+  - serializedVersion: 2
+    x: 0.04225352
+    y: 0.029268293
+    width: 0.91314554
+    height: 0.9268293
+  - serializedVersion: 2
+    x: 0.020507812
+    y: 0.068814054
+    width: 0.9550781
+    height: 0.83016104
+  - serializedVersion: 2
+    x: 0.07746479
+    y: 0.09512195
+    width: 0.8286385
+    height: 0.8186992
+  - serializedVersion: 2
+    x: 0.11328125
+    y: 0.031901043
+    width: 0.765625
+    height: 0.9375
+  - serializedVersion: 2
+    x: 0.070884146
+    y: 0.06088407
+    width: 0.85289633
+    height: 0.8715596
+  - serializedVersion: 2
+    x: 0.09765625
+    y: 0.10546875
+    width: 0.80078125
+    height: 0.7470703
+  - serializedVersion: 2
+    x: 0.036585364
+    y: 0.020016681
+    width: 0.91387194
+    height: 0.9424521
+  - serializedVersion: 2
+    x: 0.10546875
+    y: 0.032552082
+    width: 0.78027344
+    height: 0.94921875
+  - serializedVersion: 2
+    x: 0.09765625
+    y: 0.10546875
+    width: 0.80078125
+    height: 0.7470703
+  - serializedVersion: 2
+    x: 0.056640625
+    y: 0.07128906
+    width: 0.8847656
+    height: 0.8535156
+  - serializedVersion: 2
+    x: 0.2607422
+    y: 0.028645834
+    width: 0.46484375
+    height: 0.9453125
+  - serializedVersion: 2
+    x: 0.13338415
+    y: 0.07589658
+    width: 0.714939
+    height: 0.8465388
+  - serializedVersion: 2
+    x: 0.1567696
+    y: 0.03694779
+    width: 0.6706255
+    height: 0.92690766
+  - serializedVersion: 2
+    x: 0.14845705
+    y: 0.063262194
+    width: 0.70391995
+    height: 0.8818598
+  - serializedVersion: 2
+    x: 0.1272578
+    y: 0.02788536
+    width: 0.7348112
+    height: 0.9310612
+  - serializedVersion: 2
+    x: 0.14253049
+    y: 0.05087573
+    width: 0.70045733
+    height: 0.8648874
+  - serializedVersion: 2
+    x: 0.1295573
+    y: 0.017578125
+    width: 0.71875
+    height: 0.95996094
+  - serializedVersion: 2
+    x: 0.07164634
+    y: 0.07506255
+    width: 0.8605183
+    height: 0.7856547
+  idleBounds90:
+    serializedVersion: 2
+    x: 0.29186603
+    y: 0.04784689
+    width: 0.39473686
+    height: 0.8779904
+  sitBounds90:
+    serializedVersion: 2
+    x: 0.28548643
+    y: 0.04784689
+    width: 0.430622
+    height: 0.8987241
+  runCellBounds90:
+    serializedVersion: 2
+    x: 0.099609375
+    y: 0.0625
+    width: 0.81640625
+    height: 0.9121094
+  standCellBounds90:
+    serializedVersion: 2
+    x: 0.21546961
+    y: 0.03729282
+    width: 0.58379376
+    height: 0.9475138
+  cozyAnimation90: {fileID: 330060885}
+  atmosphere90: {fileID: 330060884}
+  kitchenStepStool90: {fileID: 2800000, guid: f1d85d51405ed034695237401c1e0ccd, type: 3}
+  stepStoolBounds90:
+    serializedVersion: 2
+    x: 0.08689024
+    y: 0.105921604
+    width: 0.8300305
+    height: 0.75312763
+  salonWindows90:
+  - serializedVersion: 2
+    x: 0.360646
+    y: 0.657811
+    width: 0.089115
+    height: 0.142402
+  - serializedVersion: 2
+    x: 0.462919
+    y: 0.658874
+    width: 0.087919
+    height: 0.140276
+  - serializedVersion: 2
+    x: 0.563995
+    y: 0.657811
+    width: 0.087919
+    height: 0.141339
+  - serializedVersion: 2
+    x: 0.360048
+    y: 0.495218
+    width: 0.089713
+    height: 0.141339
+  - serializedVersion: 2
+    x: 0.463517
+    y: 0.496281
+    width: 0.086722
+    height: 0.139214
+  - serializedVersion: 2
+    x: 0.563995
+    y: 0.495218
+    width: 0.087919
+    height: 0.141339
+  kitchenWindows90:
+  - serializedVersion: 2
+    x: 0.184809
+    y: 0.657811
+    width: 0.066388
+    height: 0.114772
+  - serializedVersion: 2
+    x: 0.261962
+    y: 0.657811
+    width: 0.064593
+    height: 0.114772
+  - serializedVersion: 2
+    x: 0.336722
+    y: 0.657811
+    width: 0.065191
+    height: 0.114772
+  - serializedVersion: 2
+    x: 0.185407
+    y: 0.523911
+    width: 0.065191
+    height: 0.113709
+  - serializedVersion: 2
+    x: 0.261962
+    y: 0.523911
+    width: 0.064593
+    height: 0.113709
+  - serializedVersion: 2
+    x: 0.336722
+    y: 0.523911
+    width: 0.065191
+    height: 0.113709
+  bedroomWindows90:
+  - serializedVersion: 2
+    x: 0.541268
+    y: 0.651435
+    width: 0.087919
+    height: 0.123273
+  - serializedVersion: 2
+    x: 0.642344
+    y: 0.651435
+    width: 0.086722
+    height: 0.12221
+  - serializedVersion: 2
+    x: 0.741627
+    y: 0.651435
+    width: 0.087919
+    height: 0.123273
+  - serializedVersion: 2
+    x: 0.541268
+    y: 0.501594
+    width: 0.087919
+    height: 0.130712
+  - serializedVersion: 2
+    x: 0.641746
+    y: 0.501594
+    width: 0.087321
+    height: 0.130712
+  - serializedVersion: 2
+    x: 0.741627
+    y: 0.501594
+    width: 0.087321
+    height: 0.130712
+  cinemaWindows90:
+  - serializedVersion: 2
+    x: 0.116029
+    y: 0.633369
+    width: 0.052632
+    height: 0.096706
+  - serializedVersion: 2
+    x: 0.179426
+    y: 0.633369
+    width: 0.058014
+    height: 0.095643
+  - serializedVersion: 2
+    x: 0.116029
+    y: 0.51966
+    width: 0.05323
+    height: 0.09458
+  - serializedVersion: 2
+    x: 0.179426
+    y: 0.51966
+    width: 0.058014
+    height: 0.09458
+  forestTexture: {fileID: 2800000, guid: 75f147b198b42d44eb74b05907cbc023, type: 3}
+  runTexture: {fileID: 2800000, guid: bbcac460fc8110541b54213b9462b097, type: 3}
+  idleTexture: {fileID: 2800000, guid: 13bb31b9037405b418e976bdf41fcbaa, type: 3}
+  standTexture: {fileID: 2800000, guid: c0a48846d0ad60a4c9a8e03d268fd34d, type: 3}
+  homeTexture: {fileID: 2800000, guid: b90e049ded39a4e4ca22124d8cb12066, type: 3}
+  kitchenTexture: {fileID: 2800000, guid: d00812b9b7c7faa4bb07811acd62f9a1, type: 3}
+  bedroomTexture: {fileID: 2800000, guid: 2561a83edcdd25840b788c6b39434e46, type: 3}
+  cinemaTexture: {fileID: 2800000, guid: 5d18d2fa4ce55854da0350806892ede4, type: 3}
+  activityTextures:
+  - {fileID: 2800000, guid: 6a941ad69a863374ab13a744d7267f2c, type: 3}
+  - {fileID: 2800000, guid: cb3384bda8105024b82a66edc10506e6, type: 3}
+  - {fileID: 2800000, guid: 88402e79eb104b944a74c7a2e127cc22, type: 3}
+  furnitureTextures:
+  - {fileID: 2800000, guid: b6070af8902dd5c4e97a8aebb00e9ecd, type: 3}
+  - {fileID: 2800000, guid: 93a308c53f61ec04d9cf46c0e6dd0949, type: 3}
+  - {fileID: 2800000, guid: 7b548537672d07f41a844263b16f325e, type: 3}
+  - {fileID: 2800000, guid: cf2030364a6d02640aae9cbb00abf928, type: 3}
+  - {fileID: 2800000, guid: ed3dfb49a412eb44fabcc539e36b1750, type: 3}
+  - {fileID: 2800000, guid: 5694b98ee4417874eaa82b3c143888a5, type: 3}
+  - {fileID: 2800000, guid: f1f6f2c496097664bba7e32f8878076b, type: 3}
+  - {fileID: 2800000, guid: 1b5542eeba7be1747b31e55687dc47a3, type: 3}
+  - {fileID: 2800000, guid: 5694b98ee4417874eaa82b3c143888a5, type: 3}
+  - {fileID: 2800000, guid: ef2b41cbf247ad24285d85c1673f5148, type: 3}
+  - {fileID: 2800000, guid: 9631c092f081b5e408448405a9d1072a, type: 3}
+  - {fileID: 2800000, guid: b720b3f458e37b84b82ad9f4d262a338, type: 3}
+  - {fileID: 2800000, guid: 1e6d32a2dff64c447933e197a009ab5f, type: 3}
+  - {fileID: 2800000, guid: 751c31fe42d26e144a6d251740dfce32, type: 3}
+  - {fileID: 2800000, guid: 80912d3ada2069d4d95a909437645c0e, type: 3}
+  - {fileID: 2800000, guid: 3f57539b68bb18941b03a756a4611493, type: 3}
+  - {fileID: 2800000, guid: 195d25d8efd81774dbbd2d795ceaadc5, type: 3}
+  - {fileID: 2800000, guid: bccd944614137884b99dbc1416957c4b, type: 3}
+  steamMaterial: {fileID: 0}
+  cozySpeedMultiplier: 0.68
+  cozyJumpMultiplier: 0.65
+  roomFadeSeconds: 0.4
+  moveSpeed: 3.5
+  jumpHeight: 1.2
+  jumpDuration: 0.7
+  animationFPS: 12
+  rabbitScale: 0.65
+  runArtFacesRight: 1
+  developerMode: 0
+  allowDeveloperToolsInRelease: 0
+  salonVariantTextures:
+  - {fileID: 2800000, guid: b6070af8902dd5c4e97a8aebb00e9ecd, type: 3}
+  - {fileID: 2800000, guid: f1f6f2c496097664bba7e32f8878076b, type: 3}
+  - {fileID: 2800000, guid: 5329ba7c5b85bb14aad652e71a3e46c2, type: 3}
+  - {fileID: 2800000, guid: cf2030364a6d02640aae9cbb00abf928, type: 3}
+  - {fileID: 2800000, guid: 1b5542eeba7be1747b31e55687dc47a3, type: 3}
+  - {fileID: 2800000, guid: 03850100b30a00a4b94e6de1604240e5, type: 3}
+  - {fileID: 2800000, guid: 4bc408a9e6aaa8b449da2dd0d135ff3c, type: 3}
+  - {fileID: 2800000, guid: 9631c092f081b5e408448405a9d1072a, type: 3}
+  - {fileID: 2800000, guid: 80f07f4c9007b0c42a4d588c41218a2f, type: 3}
+  - {fileID: 2800000, guid: 0b27998e5fd42414c95d7bd0e384b149, type: 3}
+  - {fileID: 2800000, guid: 93a308c53f61ec04d9cf46c0e6dd0949, type: 3}
+  - {fileID: 2800000, guid: ed9b87b1bfda35f4485fff61f816435a, type: 3}
+  - {fileID: 2800000, guid: e2b1f272f90d29e429605d15ee54f40d, type: 3}
+  - {fileID: 2800000, guid: b720b3f458e37b84b82ad9f4d262a338, type: 3}
+  - {fileID: 2800000, guid: 9f0519e302e45b346afaa1078122edde, type: 3}
+  salonVariantRects:
+  - serializedVersion: 2
+    x: 0.04225352
+    y: 0.029268293
+    width: 0.91314554
+    height: 0.9268293
+  - serializedVersion: 2
+    x: 0.036585364
+    y: 0.020016681
+    width: 0.91387194
+    height: 0.9424521
+  - serializedVersion: 2
+    x: 0.06935976
+    y: 0.01584654
+    width: 0.8574695
+    height: 0.9507923
+  - serializedVersion: 2
+    x: 0.11328125
+    y: 0.031901043
+    width: 0.765625
+    height: 0.9375
+  - serializedVersion: 2
+    x: 0.10546875
+    y: 0.032552082
+    width: 0.78027344
+    height: 0.94921875
+  - serializedVersion: 2
+    x: 0.12207031
+    y: 0.040364582
+    width: 0.7529297
+    height: 0.9095052
+  - serializedVersion: 2
+    x: 0.26953125
+    y: 0.022786459
+    width: 0.44921875
+    height: 0.95442706
+  - serializedVersion: 2
+    x: 0.2607422
+    y: 0.028645834
+    width: 0.46484375
+    height: 0.9453125
+  - serializedVersion: 2
+    x: 0.25976562
+    y: 0.024088541
+    width: 0.46777344
+    height: 0.9557292
+  - serializedVersion: 2
+    x: 0.026367188
+    y: 0.043923866
+    width: 0.9448242
+    height: 0.8814056
+  - serializedVersion: 2
+    x: 0.020507812
+    y: 0.068814054
+    width: 0.9550781
+    height: 0.83016104
+  - serializedVersion: 2
+    x: 0.03564453
+    y: 0.093704246
+    width: 0.92578125
+    height: 0.7920937
+  - serializedVersion: 2
+    x: 0.116615854
+    y: 0.053377815
+    width: 0.75838417
+    height: 0.86572146
+  - serializedVersion: 2
+    x: 0.13338415
+    y: 0.07589658
+    width: 0.714939
+    height: 0.8465388
+  - serializedVersion: 2
+    x: 0.08923077
+    y: 0.04628099
+    width: 0.80615383
+    height: 0.88842976
+  activityVideo: {fileID: 330060886}
+  finalPolishConfigured: 0
+  eatingLoopTexture: {fileID: 0}
+  cinemaLoopTexture: {fileID: 0}
+  carryingLoopTexture: {fileID: 0}
+  cinemaScreenPolish: {fileID: 0}
+  stoolTopFractionPolish: 0.84
+  eatingSecondsPolish: 4.8
+  cinemaSeatPolish: {x: 0.53, y: 0.3}
+--- !u!114 &330060884
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330060880}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b79d3f6579a834d4fa9d739258a1a1e5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  weather: 0
+  phaseSeconds: 120
+  transitionSeconds: 35
+  rainOpacity: 0.24
+  mistOpacity: 0.22
+  rainSpeed: 0.55
+  rainClip: {fileID: 0}
+  pageClip: {fileID: 0}
+  stirClip: {fileID: 0}
+  chopClip: {fileID: 0}
+  teaClip: {fileID: 0}
+  completionClip: {fileID: 0}
+  cinemaBrightness: 0.64
+  cinemaFadeSeconds: 0.8
+  rainVolume: 0.075
+  activityVolume: 0.12
+  duckForVideo: 0
+--- !u!114 &330060885
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330060880}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: fabdd686d1e7f4546a5bfa71f60f5047, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  reading:
+    texture: {fileID: 2800000, guid: cb3384bda8105024b82a66edc10506e6, type: 3}
+    grid: {x: 3, y: 2}
+    cellBounds:
+      serializedVersion: 2
+      x: 0.26367188
+      y: 0.015625
+      width: 0.47265625
+      height: 0.9667969
+    horizontalCorrections: []
+    footCorrections: []
+  tea:
+    texture: {fileID: 2800000, guid: 88402e79eb104b944a74c7a2e127cc22, type: 3}
+    grid: {x: 3, y: 2}
+    cellBounds:
+      serializedVersion: 2
+      x: 0.28320312
+      y: 0.060546875
+      width: 0.44335938
+      height: 0.9140625
+    horizontalCorrections:
+    - 0
+    - 5
+    - 9
+    - 0
+    - 5
+    - 9
+    footCorrections: []
+  chopping:
+    texture: {fileID: 2800000, guid: cc755ecd67d072f4fb4d2aa2aa71fb6c, type: 3}
+    grid: {x: 3, y: 2}
+    cellBounds:
+      serializedVersion: 2
+      x: 0.24609375
+      y: 0.03515625
+      width: 0.5292969
+      height: 0.9550781
+    horizontalCorrections:
+    - 0
+    - 12
+    - 24
+    - 0
+    - 12
+    - 24
+    footCorrections: []
+  stirring:
+    texture: {fileID: 2800000, guid: 4b8979a573df22041a92d47df17e45aa, type: 3}
+    grid: {x: 3, y: 2}
+    cellBounds:
+      serializedVersion: 2
+      x: 0.24023438
+      y: 0.037109375
+      width: 0.5078125
+      height: 0.9511719
+    horizontalCorrections:
+    - 0
+    - 12
+    - 24
+    - 0
+    - 12
+    - 24
+    footCorrections: []
+  eating:
+    texture: {fileID: 0}
+    grid: {x: 3, y: 2}
+    cellBounds:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+    horizontalCorrections: []
+    footCorrections: []
+  cinema:
+    texture: {fileID: 0}
+    grid: {x: 3, y: 2}
+    cellBounds:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+    horizontalCorrections: []
+    footCorrections: []
+  carrying:
+    texture: {fileID: 0}
+    grid: {x: 3, y: 2}
+    cellBounds:
+      serializedVersion: 2
+      x: 0
+      y: 0
+      width: 1
+      height: 1
+    horizontalCorrections: []
+    footCorrections: []
+  loopSeconds: 4.8
+  activityFadeSeconds: 0.18
+  frameDissolveSeconds: 0
+--- !u!114 &330060886
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330060880}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4518b9e042c39d74bb5e990b3ededce9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  readingTeaClip: {fileID: 0}
+  cookingClip: {fileID: 0}
+  cinemaClip: {fileID: 0}
+  choppingClip: {fileID: 0}
+  teaBrewingClip: {fileID: 0}
+  keepRoomVisible: 1
+  videoViewport:
+    serializedVersion: 2
+    x: 0
+    y: 0
+    width: 1
+    height: 1
+  fadeSeconds: 0.4
+  prepareTimeoutSeconds: 12
+  firstFrameTimeoutSeconds: 6
+  volume: 0.65
+  maxRenderDimension: 1920
+--- !u!1660057539 &9223372036854775807
+SceneRoots:
+  m_ObjectHideFlags: 0
+  m_Roots:
+  - {fileID: 330060882}

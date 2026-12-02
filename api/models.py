@@ -831,3 +831,57 @@ class PersonalLibrary(models.Model):
     revision = models.PositiveBigIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+class PaytakWallet(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="paytak_wallet",
+    )
+
+    gold = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class PaytakDailyTask(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="paytak_tasks",
+    )
+
+    day = models.DateField(db_index=True)
+    task_key = models.CharField(max_length=50)
+    target = models.PositiveIntegerField(default=1)
+    progress = models.PositiveIntegerField(default=0)
+    reward = models.PositiveIntegerField(default=5)
+    completed = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "day", "task_key"],
+                name="unique_paytak_daily_task",
+            )
+        ]
+
+
+class PaytakGoldTransaction(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="paytak_transactions",
+    )
+
+    reference = models.CharField(max_length=150)
+    amount = models.IntegerField()
+    reason = models.CharField(max_length=100)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "reference"],
+                name="unique_paytak_gold_transaction",
+            )
+        ]

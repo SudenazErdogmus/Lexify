@@ -1,0 +1,4 @@
+Paytak 90s Cozy Update v1
+Existing controller, save keys and clip assignments are preserved.
+This marker enables one-time automatic Editor reference assignment.
+Manual menu: Paytak World > Apply 90s Cozy Update

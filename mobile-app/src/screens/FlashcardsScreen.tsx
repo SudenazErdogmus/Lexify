@@ -25,7 +25,7 @@ import * as Speech from 'expo-speech';
 import { createAccountStorage } from '../utils/accountStorage';
 import { useFocusEffect } from '@react-navigation/native';
 
-const API_URL = 'http://192.168.1.107:8000';
+const API_URL = 'http://127.0.0.1:8000';
 const bgSource = require('../../assets/login-bg.jpeg');
 
 const lowVideo = require('../../assets/videos/low.mp4');
